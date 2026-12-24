@@ -5,7 +5,7 @@ mod storage;
 
 use client::{AurPackage, DetailPackage, RssPackage, SearchBy, SearchResult};
 use slint::VecModel;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
@@ -14,9 +14,9 @@ use std::thread;
 enum BackgroundMsg {
     LastUpdatedFetched(Result<Vec<AurPackage>, String>),
     RssFetched(Result<Vec<RssPackage>, String>),
-    SearchFetched(Result<SearchResult, String>),
-    SuggestFetched(Result<Vec<String>, String>),
-    DetailFetched(Result<DetailPackage, String>),
+    SearchFetched(u64, Result<SearchResult, String>),
+    SuggestFetched(u64, Result<Vec<String>, String>),
+    DetailFetched(u64, Result<DetailPackage, String>),
 }
 
 fn apply_filter(app: &AppWindow, packages: &[AurPackage], filter: &str) {
@@ -325,6 +325,10 @@ fn main() {
     let ui = AppWindow::new().expect("Failed to create Slint window");
     let (tx, rx) = mpsc::channel::<BackgroundMsg>();
     let current_pkgs = Rc::new(RefCell::new(Vec::<AurPackage>::new()));
+    // Monotonic ids invalidate late replies from older requests.
+    let search_seq = Rc::new(Cell::new(0u64));
+    let suggest_seq = Rc::new(Cell::new(0u64));
+    let detail_seq = Rc::new(Cell::new(0u64));
 
     // Load saved settings & cache stats
     let config = storage::load_config();
@@ -394,6 +398,7 @@ fn main() {
     // Callback handlers from AppLogic.
     let ui_weak = ui.as_weak();
     let tx_refresh = tx.clone();
+    let search_seq_refresh = search_seq.clone();
     ui.global::<AppLogic>().on_refresh_requested(move || {
         if let Some(app) = ui_weak.upgrade() {
             let tab = app.global::<AppState>().get_active_tab();
@@ -412,11 +417,13 @@ fn main() {
                         .copied()
                         .unwrap_or(SearchBy::NameDesc);
                     state.set_search_loading(true);
+                    let id = search_seq_refresh.get().wrapping_add(1);
+                    search_seq_refresh.set(id);
                     let tx = tx_refresh.clone();
                     thread::spawn(move || {
                         let res =
                             client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                        let _ = tx.send(BackgroundMsg::SearchFetched(res));
+                        let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
                     });
                 }
             }
@@ -582,6 +589,7 @@ fn main() {
     // Search callback
     let ui_weak = ui.as_weak();
     let tx_search = tx.clone();
+    let search_seq_req = search_seq.clone();
     ui.global::<AppLogic>()
         .on_search_requested(move |query, by, _page| {
             if let Some(app) = ui_weak.upgrade() {
@@ -601,6 +609,8 @@ fn main() {
                     .collect();
                 state.set_search_history(slint::ModelRc::new(slint::VecModel::from(hist)));
 
+                let id = search_seq_req.get().wrapping_add(1);
+                search_seq_req.set(id);
                 let tx = tx_search.clone();
                 let by = SearchBy::all()
                     .get(by as usize)
@@ -608,7 +618,7 @@ fn main() {
                     .unwrap_or(SearchBy::NameDesc);
                 thread::spawn(move || {
                     let res = client::search_packages(&q, Some(by)).map_err(|e| e.to_string());
-                    let _ = tx.send(BackgroundMsg::SearchFetched(res));
+                    let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
                 });
             }
         });
@@ -618,9 +628,13 @@ fn main() {
     // on each call; only the final keystroke within the debounce window fires.
     let ui_weak = ui.as_weak();
     let tx_suggest = tx.clone();
+    let suggest_seq_cb = suggest_seq.clone();
     let debounce_timer = Rc::new(RefCell::new(slint::Timer::default()));
     ui.global::<AppLogic>().on_get_suggestions(move |prefix| {
         let prefix_str = prefix.to_string();
+        // Every keystroke invalidates any earlier suggestion request.
+        let id = suggest_seq_cb.get().wrapping_add(1);
+        suggest_seq_cb.set(id);
         if prefix_str.len() < 2 {
             // Clear stale suggestions immediately when the input is too short.
             if let Some(app) = ui_weak.upgrade() {
@@ -646,7 +660,7 @@ fn main() {
                 let p = prefix_str.clone();
                 thread::spawn(move || {
                     let res = client::suggest_packages(&p).map_err(|e| e.to_string());
-                    let _ = res_tx.send(BackgroundMsg::SuggestFetched(res));
+                    let _ = res_tx.send(BackgroundMsg::SuggestFetched(id, res));
                 });
             },
         );
@@ -673,6 +687,7 @@ fn main() {
     // Search by changed callback
     let ui_weak = ui.as_weak();
     let tx_by = tx.clone();
+    let search_seq_by = search_seq.clone();
     ui.global::<AppLogic>().on_search_by_changed(move |by| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -685,10 +700,12 @@ fn main() {
                 .copied()
                 .unwrap_or(SearchBy::NameDesc);
             state.set_search_loading(true);
+            let id = search_seq_by.get().wrapping_add(1);
+            search_seq_by.set(id);
             let tx = tx_by.clone();
             thread::spawn(move || {
                 let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                let _ = tx.send(BackgroundMsg::SearchFetched(res));
+                let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
             });
         }
     });
@@ -696,6 +713,7 @@ fn main() {
     // Show package detail callback
     let ui_weak = ui.as_weak();
     let tx_detail = tx.clone();
+    let detail_seq_cb = detail_seq.clone();
     ui.global::<AppLogic>().on_show_package_detail(move |name| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -723,20 +741,25 @@ fn main() {
             state.set_detail_last_modified("".into());
             state.set_detail_out_of_date("".into());
 
+            let id = detail_seq_cb.get().wrapping_add(1);
+            detail_seq_cb.set(id);
             let name_str = name.to_string();
             let tx = tx_detail.clone();
             thread::spawn(move || {
                 let res = client::get_package_info(&name_str)
                     .map_err(|e| e.to_string())
                     .map(DetailPackage::from_detailed);
-                let _ = tx.send(BackgroundMsg::DetailFetched(res));
+                let _ = tx.send(BackgroundMsg::DetailFetched(id, res));
             });
         }
     });
 
     // Close detail callback
     let ui_weak = ui.as_weak();
+    let detail_seq_close = detail_seq.clone();
     ui.global::<AppLogic>().on_close_detail(move || {
+        // Invalidate any in-flight detail reply so it cannot reopen the pane.
+        detail_seq_close.set(detail_seq_close.get().wrapping_add(1));
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
             state.set_show_detail(false);
@@ -757,6 +780,7 @@ fn main() {
     // search-by setting. Used by the error state retry button.
     let ui_weak = ui.as_weak();
     let tx_retry = tx.clone();
+    let search_seq_retry = search_seq.clone();
     ui.global::<AppLogic>().on_retry_search(move || {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -771,17 +795,21 @@ fn main() {
             state.set_search_loading(true);
             state.set_search_error("".into());
             state.set_status_text(format!("Retrying search for \"{}\"…", query).into());
+            let id = search_seq_retry.get().wrapping_add(1);
+            search_seq_retry.set(id);
             let tx = tx_retry.clone();
             thread::spawn(move || {
                 let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                let _ = tx.send(BackgroundMsg::SearchFetched(res));
+                let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
             });
         }
     });
 
     // Dismiss suggestions (e.g. Esc pressed in search input)
     let ui_weak = ui.as_weak();
+    let suggest_seq_dismiss = suggest_seq.clone();
     ui.global::<AppLogic>().on_dismiss_suggestions(move || {
+        suggest_seq_dismiss.set(suggest_seq_dismiss.get().wrapping_add(1));
         if let Some(app) = ui_weak.upgrade() {
             app.global::<AppState>()
                 .set_suggestions(slint::ModelRc::new(VecModel::default()));
@@ -791,6 +819,9 @@ fn main() {
     // Event loop poll for background thread messages.
     let ui_weak = ui.as_weak();
     let current_pkgs_event = current_pkgs.clone();
+    let search_seq_event = search_seq.clone();
+    let suggest_seq_event = suggest_seq.clone();
+    let detail_seq_event = detail_seq.clone();
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
@@ -876,7 +907,10 @@ fn main() {
                                 }
                             }
                         }
-                        BackgroundMsg::SearchFetched(res) => {
+                        BackgroundMsg::SearchFetched(id, res) => {
+                            if id != search_seq_event.get() {
+                                continue;
+                            }
                             state.set_search_loading(false);
 
                             if state.get_active_tab() != 2 {
@@ -938,8 +972,10 @@ fn main() {
                                 }
                             }
                         }
-                        BackgroundMsg::SuggestFetched(res) => {
-                            if let Ok(suggestions) = res {
+                        BackgroundMsg::SuggestFetched(id, res) => {
+                            if id == suggest_seq_event.get()
+                                && let Ok(suggestions) = res
+                            {
                                 let shared: Vec<slint::SharedString> =
                                     suggestions.into_iter().map(|s| s.into()).collect();
                                 state.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
@@ -947,7 +983,10 @@ fn main() {
                                 )));
                             }
                         }
-                        BackgroundMsg::DetailFetched(res) => {
+                        BackgroundMsg::DetailFetched(id, res) => {
+                            if id != detail_seq_event.get() || !state.get_show_detail() {
+                                continue;
+                            }
                             match res {
                                 Ok(detail) => {
                                     state.set_show_detail(true);
