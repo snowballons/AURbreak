@@ -1,6 +1,6 @@
 [package]
 name = "aurbreak"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "A very fast lightweight offline-first app for browsing, searching, and inspecting packages from the Arch User Repository (AUR)"
 authors = ["AURbreak Developers"]

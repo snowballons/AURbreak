@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <strong>A very fast lightweight offline-first app for for browsing, searching, and inspecting packages from the Arch User Repository (AUR).</strong>
+  <strong>A very fast lightweight offline-first app for browsing, searching, and inspecting packages from the Arch User Repository (AUR).</strong>
 </p>
 
 <p align="center">
@@ -23,7 +23,9 @@
 
 **AURbreak** is a modern Linux desktop application built with [Slint](https://slint.dev) and [Rust](https://www.rust-lang.org/) for browsing, searching, and inspecting packages from the [Arch User Repository (AUR)](https://aur.archlinux.org). 
 
-It connects directly to the official AUR RPC v5 endpoints and RSS feeds, pairs high performance with low memory usage, caches data locally for instant offline review, and provides one-click installation commands for your favorite AUR helper (`yay`, `paru`, `pikaur`).
+It connects directly to the official AUR RPC v5 endpoints and RSS feeds, pairs high performance with low memory usage, caches data locally for instant offline review, and provides one-click installation commands for your favorite AUR helper (`yay`, `paru`, `pikaur`, `aura`, `pacman`).
+
+See [CHANGELOG.md](CHANGELOG.md) for the release notes.
 
 <p align="center">
   <img src="ui/assets/screenshot.png" alt="AURbreak UI Screenshot" />
@@ -39,7 +41,8 @@ It connects directly to the official AUR RPC v5 endpoints and RSS feeds, pairs h
 - ** Full AUR RPC v5 Search**:
   - Filter by **Name**, **Name & Description**, **Maintainer**, **Submitter**, or **Dependencies** (`depends`, `makedepends`, `optdepends`, `checkdepends`).
   - Fast instant client-side sub-filtering on loaded results.
-  - Paginated browsing with customizable page sizes (25, 50, 100, 250).
+  - Paginated browsing with customizable page sizes (25, 50, 100).
+  - Autocomplete suggestions and persisted search history.
 - ** Deep Package Inspector**:
   - Full package details: Votes, Popularity score, Maintainer, Submitter, First Submitted, and Last Modified timestamps.
   - Upstream URL with direct browser launcher.
@@ -47,14 +50,20 @@ It connects directly to the official AUR RPC v5 endpoints and RSS feeds, pairs h
   - Flagged out-of-date alert banner.
   - Direct `AUR ↗` button opening the official package page.
 - ** Quick Terminal Helper Integration**:
-  - One-click copyable terminal command for your preferred AUR helper (`yay -S <pkg>`, `paru -S <pkg>`, or `pikaur -S <pkg>`).
+  - One-click copyable terminal command for your preferred AUR helper (`yay -S <pkg>`, `paru -S <pkg>`, `pikaur -S <pkg>`, `aura -S <pkg>`, or `pacman -S <pkg>`).
 - **💾 Offline-First Architecture**:
   - Instant startup with persistent local caching under XDG data directory (`~/.local/share/aurbreak/cache.json`).
   - Automatic cache backup (`cache.json.bak`) with corruption self-healing.
 - ** Configurable Preferences**:
   - Customize preferred AUR helper, default search criteria, search result limits, and offline cache management.
-- **🎨 Adaptive Theme**:
-  - Native light and dark theme switching designed for Linux desktops.
+- **🎨 Themes**:
+  - System, Light, Dark, Nord, Dracula, Catppuccin and Solarized Light themes.
+- **🪟 Native Window Experience**:
+  - Frameless window with in-app minimize, maximize/restore and close buttons.
+  - Drag the header to move the window; double-click it to maximize.
+  - Window size, position and maximized state are saved and restored.
+- **♿ Accessibility**:
+  - Accessible names, roles and keyboard focus for custom controls.
 
 ---
 
@@ -96,8 +105,8 @@ sudo pacman -U aurbreak-<version>-1-x86_64.pkg.tar.zst
 The AppImage runs on any modern Linux distribution without installation:
 
 ```bash
-chmod +x AURbreak-<version>-x86_64.AppImage
-./AURbreak-<version>-x86_64.AppImage
+chmod +x AURbreak-v<version>-x86_64.AppImage
+./AURbreak-v<version>-x86_64.AppImage
 ```
 
 ### 4. Debian / Ubuntu (`.deb`)
@@ -127,8 +136,8 @@ sudo zypper install ./aurbreak-<version>-1.x86_64.rpm
 Download and extract the portable `.tar.gz`:
 
 ```bash
-tar -xzf aurbreak-<version>-x86_64-unknown-linux-gnu.tar.gz
-cd aurbreak-<version>-x86_64-unknown-linux-gnu
+tar -xzf aurbreak-v<version>-x86_64-unknown-linux-gnu.tar.gz
+cd aurbreak-v<version>-x86_64-unknown-linux-gnu
 
 # Install system-wide (/usr/local):
 sudo ./install.sh
@@ -143,7 +152,7 @@ sudo ./install.sh
 
 ### Prerequisites
 
-Ensure you have Rust (≥ 1.75) and system libraries installed.
+Ensure you have Rust (≥ 1.85) and system libraries installed.
 
 **Arch Linux**:
 ```bash
@@ -184,7 +193,12 @@ cargo build --release
 | Key / Action | Context | Description |
 |---|---|---|
 | <kbd>Enter</kbd> | Search Bar | Submit query to AUR RPC v5 |
-| <kbd>Esc</kbd> | Package Inspector | Close the package detail inspector pane |
+| <kbd>/</kbd> | Global | Switch to the Search tab and focus the search input |
+| <kbd>Esc</kbd> | Search Bar | Clear the query and close suggestions |
+| <kbd>Esc</kbd> | Global | Close settings, or close the package inspector |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Search Bar | Move through autocomplete suggestions |
+| <kbd>Tab</kbd> | Search Bar | Accept the selected suggestion |
+| <kbd>Backspace</kbd> | Empty Search Bar | Fill the last search history entry |
 | <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> | Global | Navigate focus between controls |
 | Click outside pane | Global | Dismiss settings or inspector views |
 
@@ -196,9 +210,11 @@ AURbreak strictly follows the [XDG Base Directory Specification](https://specifi
 
 | File | Path | Description |
 |---|---|---|
-| **User Settings** | `~/.local/share/aurbreak/config.json` | Stores preferred AUR helper, search category, and limits. |
+| **User Settings** | `~/.local/share/aurbreak/config.json` | Stores preferred AUR helper, theme, search category, limits, and window state. |
+| **Settings Backup** | `~/.local/share/aurbreak/config.json.bak` | Holds an unreadable settings file for recovery. |
 | **Offline Cache** | `~/.local/share/aurbreak/cache.json` | Persists package feed data for instant startup and offline usage. |
 | **Cache Backup** | `~/.local/share/aurbreak/cache.json.bak` | Automatic backup file used for corruption recovery. |
+| **Search History** | `~/.local/share/aurbreak/history.json` | Stores the last 10 search queries. |
 
 ---
 
