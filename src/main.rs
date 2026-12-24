@@ -636,6 +636,8 @@ fn main() {
         let id = suggest_seq_cb.get().wrapping_add(1);
         suggest_seq_cb.set(id);
         if prefix_str.len() < 2 {
+            // Cancel a pending debounce so an older longer prefix cannot fire.
+            debounce_timer.borrow().stop();
             // Clear stale suggestions immediately when the input is too short.
             if let Some(app) = ui_weak.upgrade() {
                 app.global::<AppState>()
