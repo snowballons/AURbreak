@@ -736,6 +736,19 @@ fn main() {
         state.set_search_page_size(config.search_page_size);
         ui.global::<Theme>().set_theme_mode(config.theme_mode);
 
+        // Restore the saved window geometry.
+        let window = ui.window();
+        window.set_size(slint::LogicalSize::new(
+            config.window_width as f32,
+            config.window_height as f32,
+        ));
+        if let (Some(x), Some(y)) = (config.window_x, config.window_y) {
+            window.set_position(slint::PhysicalPosition::new(x, y));
+        }
+        if config.maximized {
+            window.set_maximized(true);
+        }
+
         // Restore persisted search history into the UI model.
         let hist: Vec<slint::SharedString> = storage::load_history()
             .into_iter()
@@ -955,11 +968,13 @@ fn main() {
         if let Some(app) = ui_weak.upgrade() {
             let window = app.window();
             window.set_maximized(!window.is_maximized());
+            save_window_state(&app);
         }
     });
     let ui_weak = ui.as_weak();
     ui.global::<AppLogic>().on_window_close(move || {
         if let Some(app) = ui_weak.upgrade() {
+            save_window_state(&app);
             let _ = app.window().hide();
         }
         let _ = slint::quit_event_loop();
@@ -1269,6 +1284,20 @@ fn main() {
     });
 
     ui.run().expect("Failed to run Slint app");
+}
+
+/// Store the current window size, position and maximized state.
+fn save_window_state(app: &AppWindow) {
+    let window = app.window();
+    let logical_size = window.size().to_logical(window.scale_factor());
+    let position = window.position();
+    let mut cfg = storage::load_config();
+    cfg.window_width = logical_size.width.round() as i32;
+    cfg.window_height = logical_size.height.round() as i32;
+    cfg.window_x = Some(position.x);
+    cfg.window_y = Some(position.y);
+    cfg.maximized = window.is_maximized();
+    storage::save_config(&cfg);
 }
 
 fn trigger_last_updated_fetch(

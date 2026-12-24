@@ -172,6 +172,11 @@ pub struct AppConfig {
     pub aur_helper: String, // "yay", "paru", "pikaur", "aura", "pacman"
     pub default_search_by: i32, // 0..7 (SearchBy enum index)
     pub search_page_size: i32, // 25, 50, 100
+    pub window_width: i32,
+    pub window_height: i32,
+    pub window_x: Option<i32>,
+    pub window_y: Option<i32>,
+    pub maximized: bool,
 }
 
 impl Default for AppConfig {
@@ -181,6 +186,11 @@ impl Default for AppConfig {
             aur_helper: "yay".to_string(),
             default_search_by: 1, // NameDesc (index 1)
             search_page_size: 50,
+            window_width: 1080,
+            window_height: 720,
+            window_x: None,
+            window_y: None,
+            maximized: false,
         }
     }
 }
@@ -308,6 +318,12 @@ fn validate_config(mut cfg: AppConfig) -> AppConfig {
         "yay" | "paru" | "pikaur" | "aura" | "pacman"
     ) {
         cfg.aur_helper = default.aur_helper;
+    }
+    if !(800..=10000).contains(&cfg.window_width) {
+        cfg.window_width = default.window_width;
+    }
+    if !(500..=10000).contains(&cfg.window_height) {
+        cfg.window_height = default.window_height;
     }
     cfg
 }
@@ -490,6 +506,22 @@ mod tests {
             cfg.search_page_size = 25;
             save_config(&cfg);
 
+            let loaded = load_config();
+            assert_eq!(loaded, cfg);
+        });
+    }
+
+    #[test]
+    fn test_config_window_state_roundtrip() {
+        let dir = tmp_dir();
+        with_test_dir(&dir, || {
+            let mut cfg = load_config();
+            cfg.window_width = 1280;
+            cfg.window_height = 800;
+            cfg.window_x = Some(40);
+            cfg.window_y = Some(60);
+            cfg.maximized = true;
+            save_config(&cfg);
             let loaded = load_config();
             assert_eq!(loaded, cfg);
         });
