@@ -28,7 +28,7 @@ struct CachedAurPackage {
     description: String,
     maintainer: String,
     updated_str: String,
-    updated_utc: i64, // Unix timestamp as i64
+    updated_utc: Option<i64>, // Unix timestamp, or none when the source has no date
 }
 
 #[derive(Debug)]
@@ -100,8 +100,13 @@ pub fn load() -> LoadOutcome {
                 let packages = cf
                     .packages
                     .into_iter()
-                    .filter_map(|cached| {
-                        DateTime::from_timestamp(cached.updated_utc, 0).map(|dt| AurPackage {
+                    .map(|cached| {
+                        // Older caches stored 0 for a missing date; keep it missing.
+                        let updated_utc = cached
+                            .updated_utc
+                            .filter(|ts| *ts != 0)
+                            .and_then(|ts| DateTime::from_timestamp(ts, 0));
+                        AurPackage {
                             name: cached.name,
                             version: cached.version,
                             votes: cached.votes,
@@ -109,8 +114,8 @@ pub fn load() -> LoadOutcome {
                             description: cached.description,
                             maintainer: cached.maintainer,
                             updated_str: cached.updated_str,
-                            updated_utc: Some(dt),
-                        })
+                            updated_utc,
+                        }
                     })
                     .collect();
                 LoadOutcome::Loaded(LoadedCache {
@@ -141,7 +146,7 @@ pub fn save(packages: &[AurPackage], fetched_at: DateTime<Utc>) {
             description: pkg.description.clone(),
             maintainer: pkg.maintainer.clone(),
             updated_str: pkg.updated_str.clone(),
-            updated_utc: pkg.updated_utc.map(|dt| dt.timestamp()).unwrap_or(0),
+            updated_utc: pkg.updated_utc.map(|dt| dt.timestamp()),
         })
         .collect();
     let cf = CacheFile {
@@ -400,6 +405,24 @@ mod tests {
                     assert_eq!(loaded.packages[0].name, "foo");
                     assert_eq!(loaded.packages[1].name, "bar");
                     assert_eq!(loaded.fetched_at, fetched);
+                }
+                other => panic!("expected Loaded, got {other:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn test_missing_date_roundtrip() {
+        let dir = tmp_dir();
+        let mut pkg = sample_pkg("undated");
+        pkg.updated_utc = None;
+        let fetched = Utc::now();
+        with_test_dir(&dir, || {
+            save(&[pkg], fetched);
+            match load() {
+                LoadOutcome::Loaded(loaded) => {
+                    assert_eq!(loaded.packages.len(), 1);
+                    assert_eq!(loaded.packages[0].updated_utc, None);
                 }
                 other => panic!("expected Loaded, got {other:?}"),
             }
