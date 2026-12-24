@@ -622,7 +622,7 @@ fn main() {
 
         // Snapshot 4: Dark mode preview
         let ui_dark = AppWindow::new().expect("Failed to create dark mode window");
-        ui_dark.global::<Theme>().set_force_dark(true);
+        ui_dark.global::<Theme>().set_theme_mode(1);
         let state_dark = ui_dark.global::<AppState>();
         state_dark.set_active_tab(0);
         state_dark.set_last_fetched_str("just now".into());
@@ -637,7 +637,7 @@ fn main() {
 
         // Snapshot 5: Dark mode with detail inspector
         let ui_detail_dark = AppWindow::new().expect("Failed to create dark detail window");
-        ui_detail_dark.global::<Theme>().set_force_dark(true);
+        ui_detail_dark.global::<Theme>().set_theme_mode(1);
         let state_detail_dark = ui_detail_dark.global::<AppState>();
         state_detail_dark.set_active_tab(2);
         state_detail_dark.set_search_query("telegram".into());
@@ -692,7 +692,6 @@ fn main() {
 
         // Snapshot 7: Settings View (Dark)
         let ui_settings_dark = AppWindow::new().expect("Failed to create dark settings window");
-        ui_settings_dark.global::<Theme>().set_force_dark(true);
         let state_settings_dark = ui_settings_dark.global::<AppState>();
         state_settings_dark.set_show_settings(true);
         state_settings_dark.set_cache_path("~/.local/share/aurbreak/cache.json".into());

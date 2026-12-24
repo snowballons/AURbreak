@@ -116,11 +116,10 @@ global PaletteTable {
 
 // Global Theme: semantic tokens for dark, light and extra palettes
 export global Theme {
-    in-out property <bool> force-dark: false;
     // 0 = System, 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light
     in-out property <int> theme-mode: 0;
     // Resolved palette id: System resolves to Dark (1) or Light (2).
-    out property <int> palette-id: theme-mode == 0 ? (force-dark || Palette.color-scheme == ColorScheme.dark ? 1 : 2) : theme-mode;
+    out property <int> palette-id: theme-mode == 0 ? (Palette.color-scheme == ColorScheme.dark ? 1 : 2) : theme-mode;
     out property <bool> dark: palette-id == 1 || palette-id == 3 || palette-id == 4 || palette-id == 5;
     private property <ThemePalette> palette: PaletteTable.palette-for(palette-id);
 
@@ -220,7 +219,6 @@ export global AppState {
     in-out property <int> search-page-size: 50; // 25, 50, 100
     in-out property <string> cache-path: "";
     in-out property <string> cache-size-str: "";
-    in-out property <string> api-endpoint: "https://aur.archlinux.org/rpc/v5";
     in-out property <string> app-version: "";
 }
 
