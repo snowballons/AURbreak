@@ -82,7 +82,6 @@ export global AppState {
     in-out property <[string]> suggestions: [];
     in-out property <string> search-error: "";          // non-empty when last search failed
     in-out property <[string]> search-history: [];       // up to 10 recent queries
-    in-out property <int> spinner-frame: 0;              // 0-7 cycles for loading spinner
 
     // Detail view state
     in-out property <bool> show-detail: false;
@@ -459,7 +458,6 @@ component SearchBar inherits Rectangle {
     in-out property <[string]> suggestions: [];
     in-out property <string> search-error: "";
     in-out property <[string]> search-history: [];
-    in-out property <int> spinner-frame: 0;  // drives animated spinner glyph
     // Which suggestion row is highlighted (-1 = none)
     in-out property <int> suggestion-index: -1;
     in-out property <bool> focus-requested: false;
@@ -601,20 +599,16 @@ component SearchBar inherits Rectangle {
                     alignment: center;
 
                     Text {
-                        // Spinner frames: ⠋⠙⠹⠸⠼⠴⠦⠧
-                        text: root.loading
-                            ? (root.spinner-frame == 0 ? "⠋"
-                            : root.spinner-frame == 1 ? "⠙"
-                            : root.spinner-frame == 2 ? "⠹"
-                            : root.spinner-frame == 3 ? "⠸"
-                            : root.spinner-frame == 4 ? "⠼"
-                            : root.spinner-frame == 5 ? "⠴"
-                            : root.spinner-frame == 6 ? "⠦"
-                            : "⠧")
-                            : "🔍";
+                        text: root.loading ? "◐" : "🔍";
                         font-size: 13px;
                         color: (!root.loading && root.query != "") ? #ffffff : Theme.text-muted;
                         vertical-alignment: center;
+                        horizontal-alignment: center;
+                        transform-origin: { x: self.width / 2, y: self.height / 2 };
+                        // Spin with animation-tick(): no timer and no Rust property writes.
+                        transform-rotation: root.loading
+                            ? mod(animation-tick(), 900ms) / 900ms * 360deg
+                            : 0deg;
                     }
 
                     Text {
@@ -2609,7 +2603,6 @@ export component AppWindow inherits Window {
                 suggestions <=> AppState.suggestions;
                 search-error <=> AppState.search-error;
                 search-history <=> AppState.search-history;
-                spinner-frame <=> AppState.spinner-frame;
                 focus-requested <=> AppState.search-focus-request;
 
                 search-requested(query, by, page) => { AppLogic.search-requested(query, by, page); }
