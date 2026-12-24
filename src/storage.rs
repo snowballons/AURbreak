@@ -11,7 +11,8 @@
 use crate::client::AurPackage;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CacheFile {
@@ -83,9 +84,33 @@ pub fn data_file() -> PathBuf {
     project_dir().join("cache.json")
 }
 
-fn ensure_parent(path: &std::path::Path) {
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+fn ensure_parent(path: &Path) {
+    if let Some(parent) = path.parent()
+        && let Err(err) = std::fs::create_dir_all(parent)
+    {
+        eprintln!("Could not create directory {}: {err}", parent.display());
+    }
+}
+
+/// Write bytes to a unique temporary file in the same directory, then rename
+/// it over `path`. The process id and a counter keep two app instances from
+/// sharing one temp file. Errors are logged instead of silently ignored.
+fn atomic_write(path: &Path, bytes: &[u8]) {
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    ensure_parent(path);
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("data");
+    let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    if let Err(err) = std::fs::write(&tmp, bytes) {
+        eprintln!("Could not write {}: {err}", tmp.display());
+        return;
+    }
+    if let Err(err) = std::fs::rename(&tmp, path) {
+        eprintln!("Could not replace {}: {err}", path.display());
+        let _ = std::fs::remove_file(&tmp);
     }
 }
 
@@ -135,7 +160,6 @@ pub fn load() -> LoadOutcome {
 
 pub fn save(packages: &[AurPackage], fetched_at: DateTime<Utc>) {
     let path = data_file();
-    ensure_parent(&path);
     let cached: Vec<CachedAurPackage> = packages
         .iter()
         .map(|pkg| CachedAurPackage {
@@ -153,15 +177,10 @@ pub fn save(packages: &[AurPackage], fetched_at: DateTime<Utc>) {
         fetched_at,
         packages: cached,
     };
-    let bytes = match serde_json::to_vec(&cf) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, &bytes).is_err() {
-        return;
+    match serde_json::to_vec(&cf) {
+        Ok(bytes) => atomic_write(&path, &bytes),
+        Err(err) => eprintln!("Could not serialize cache: {err}"),
     }
-    let _ = std::fs::rename(&tmp, &path);
 }
 
 /// Persistent user settings configuration
@@ -241,16 +260,10 @@ pub fn push_history(query: &str) {
 /// Persist history atomically.
 pub fn save_history(history: &[String]) {
     let path = history_file();
-    ensure_parent(&path);
-    let bytes = match serde_json::to_vec(history) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, &bytes).is_err() {
-        return;
+    match serde_json::to_vec(history) {
+        Ok(bytes) => atomic_write(&path, &bytes),
+        Err(err) => eprintln!("Could not serialize search history: {err}"),
     }
-    let _ = std::fs::rename(&tmp, &path);
 }
 
 /// Clear all saved search history.
@@ -331,16 +344,10 @@ fn validate_config(mut cfg: AppConfig) -> AppConfig {
 /// Persist configuration atomically to disk.
 pub fn save_config(config: &AppConfig) {
     let path = config_file();
-    ensure_parent(&path);
-    let bytes = match serde_json::to_vec_pretty(config) {
-        Ok(b) => b,
-        Err(_) => return,
-    };
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, &bytes).is_err() {
-        return;
+    match serde_json::to_vec_pretty(config) {
+        Ok(bytes) => atomic_write(&path, &bytes),
+        Err(err) => eprintln!("Could not serialize config: {err}"),
     }
-    let _ = std::fs::rename(&tmp, &path);
 }
 
 /// Delete local cache files (cache.json and cache.json.bak).
