@@ -25,15 +25,14 @@ pub fn register(ui: &AppWindow, shared: &Arc<Shared>) {
     });
 
     let ui_weak = ui.as_weak();
-    ui.global::<AppLogic>()
-        .on_theme_mode_changed(move |mode| {
-            if let Some(app) = ui_weak.upgrade() {
-                app.global::<Theme>().set_theme_mode(mode);
-                let mut cfg = storage::load_config();
-                cfg.theme_mode = mode;
-                storage::save_config(&cfg);
-            }
-        });
+    ui.global::<AppLogic>().on_theme_mode_changed(move |mode| {
+        if let Some(app) = ui_weak.upgrade() {
+            app.global::<Theme>().set_theme_mode(mode);
+            let mut cfg = storage::load_config();
+            cfg.theme_mode = mode;
+            storage::save_config(&cfg);
+        }
+    });
 
     ui.global::<AppLogic>()
         .on_aur_helper_changed(move |helper| {
@@ -60,7 +59,7 @@ pub fn register(ui: &AppWindow, shared: &Arc<Shared>) {
                     // Recalculate total pages and reset to page 1.
                     state.set_search_page(1);
                     state.set_search_total_pages(
-                        ((count as f64) / (size as f64)).ceil().max(1.0) as i32,
+                        ((count as f64) / (size as f64)).ceil().max(1.0) as i32
                     );
                     // Re-slice the existing results for the new page size.
                     let tabs = shared.tabs.lock().unwrap();

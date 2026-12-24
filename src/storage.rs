@@ -99,10 +99,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) {
     static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
     ensure_parent(path);
     let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("data");
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("data");
     let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
     if let Err(err) = std::fs::write(&tmp, bytes) {
         eprintln!("Could not write {}: {err}", tmp.display());
@@ -573,7 +570,10 @@ mod tests {
             let cfg = load_config();
             assert_eq!(cfg.theme_mode, 3);
             assert_eq!(cfg.aur_helper, AppConfig::default().aur_helper);
-            assert_eq!(cfg.default_search_by, AppConfig::default().default_search_by);
+            assert_eq!(
+                cfg.default_search_by,
+                AppConfig::default().default_search_by
+            );
             assert_eq!(cfg.search_page_size, AppConfig::default().search_page_size);
         });
     }

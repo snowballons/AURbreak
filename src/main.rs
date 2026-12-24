@@ -3,12 +3,12 @@ mod search;
 mod settings;
 mod window;
 
-use aurbreak::client::{self, AurPackage, DetailPackage, FetchError, RssPackage, SearchBy, SearchResult};
+use aurbreak::client::{
+    self, AurPackage, DetailPackage, FetchError, RssPackage, SearchBy, SearchResult,
+};
 use aurbreak::storage;
 use aurbreak::ui::{AppLogic, AppState, AppWindow, Theme};
-use aurbreak::{
-    apply_filter, apply_filter_fresh, apply_search_page, build_lower, format_duration,
-};
+use aurbreak::{apply_filter, apply_filter_fresh, apply_search_page, build_lower, format_duration};
 use slint::{ComponentHandle, VecModel};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -51,20 +51,20 @@ impl WorkerPool {
             let rx = Arc::clone(&rx);
             let _ = thread::Builder::new()
                 .name(format!("aurbreak-worker-{i}"))
-                .spawn(move || loop {
-                    let job = match rx.lock() {
-                        Ok(guard) => guard.recv(),
-                        Err(_) => break,
-                    };
-                    match job {
-                        Ok(job) => job(),
-                        Err(_) => break,
+                .spawn(move || {
+                    loop {
+                        let job = match rx.lock() {
+                            Ok(guard) => guard.recv(),
+                            Err(_) => break,
+                        };
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
                     }
                 });
         }
-        Self {
-            tx: Mutex::new(tx),
-        }
+        Self { tx: Mutex::new(tx) }
     }
 
     fn spawn<F: FnOnce() + Send + 'static>(&self, job: F) {
@@ -329,8 +329,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
 
                     let depends: Vec<slint::SharedString> =
                         detail.depends.into_iter().map(|s| s.into()).collect();
-                    state
-                        .set_detail_depends(slint::ModelRc::new(slint::VecModel::from(depends)));
+                    state.set_detail_depends(slint::ModelRc::new(slint::VecModel::from(depends)));
 
                     let make_depends: Vec<slint::SharedString> =
                         detail.make_depends.into_iter().map(|s| s.into()).collect();
@@ -344,19 +343,15 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                         opt_depends,
                     )));
 
-                    let check_depends: Vec<slint::SharedString> = detail
-                        .check_depends
-                        .into_iter()
-                        .map(|s| s.into())
-                        .collect();
+                    let check_depends: Vec<slint::SharedString> =
+                        detail.check_depends.into_iter().map(|s| s.into()).collect();
                     state.set_detail_check_depends(slint::ModelRc::new(slint::VecModel::from(
                         check_depends,
                     )));
 
                     let provides: Vec<slint::SharedString> =
                         detail.provides.into_iter().map(|s| s.into()).collect();
-                    state
-                        .set_detail_provides(slint::ModelRc::new(slint::VecModel::from(provides)));
+                    state.set_detail_provides(slint::ModelRc::new(slint::VecModel::from(provides)));
 
                     let conflicts: Vec<slint::SharedString> =
                         detail.conflicts.into_iter().map(|s| s.into()).collect();
@@ -366,8 +361,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
 
                     let replaces: Vec<slint::SharedString> =
                         detail.replaces.into_iter().map(|s| s.into()).collect();
-                    state
-                        .set_detail_replaces(slint::ModelRc::new(slint::VecModel::from(replaces)));
+                    state.set_detail_replaces(slint::ModelRc::new(slint::VecModel::from(replaces)));
 
                     let groups: Vec<slint::SharedString> =
                         detail.groups.into_iter().map(|s| s.into()).collect();
@@ -375,8 +369,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
 
                     let keywords: Vec<slint::SharedString> =
                         detail.keywords.into_iter().map(|s| s.into()).collect();
-                    state
-                        .set_detail_keywords(slint::ModelRc::new(slint::VecModel::from(keywords)));
+                    state.set_detail_keywords(slint::ModelRc::new(slint::VecModel::from(keywords)));
 
                     let co_maintainers: Vec<slint::SharedString> = detail
                         .co_maintainers

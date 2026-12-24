@@ -158,9 +158,7 @@ mod tests {
 
     #[test]
     fn test_search_page_slice_bounds() {
-        let pkgs: Vec<AurPackage> = (0..7)
-            .map(|i| pkg(&format!("pkg{i}"), "", ""))
-            .collect();
+        let pkgs: Vec<AurPackage> = (0..7).map(|i| pkg(&format!("pkg{i}"), "", "")).collect();
         let names = |page: i32, size: i32| -> Vec<String> {
             search_page_slice(&pkgs, page, size)
                 .iter()

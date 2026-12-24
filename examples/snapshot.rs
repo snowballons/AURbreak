@@ -155,7 +155,9 @@ fn mock_packages() -> Vec<AurPackage> {
 }
 
 fn main() {
-    let out_dir = std::env::args().nth(1).unwrap_or_else(|| "/tmp".to_string());
+    let out_dir = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "/tmp".to_string());
     std::fs::create_dir_all(&out_dir).expect("Failed to create snapshot directory");
     println!("Generating snapshots in {out_dir}...");
 

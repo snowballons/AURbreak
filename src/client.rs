@@ -214,7 +214,6 @@ impl SearchBy {
             SearchBy::Submitter,
         ]
     }
-
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -411,7 +410,10 @@ pub fn suggest_packages(prefix: &str) -> Result<Vec<String>, FetchError> {
     let client = http_client()?;
 
     let resp = client
-        .get(path_url("https://aur.archlinux.org/rpc/v5/suggest", prefix)?)
+        .get(path_url(
+            "https://aur.archlinux.org/rpc/v5/suggest",
+            prefix,
+        )?)
         .send()
         .map_err(|e| FetchError::Network(e.to_string()))?;
     let resp = check_status(resp)?;
