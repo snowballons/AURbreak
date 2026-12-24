@@ -198,17 +198,16 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
             if state.get_active_tab() == 0 {
                 match res {
                     Ok(pkgs) => {
-                        let now = chrono::Utc::now();
-                        storage::save(&pkgs, now);
+                        let count = pkgs.len();
                         let filter = state.get_search_filter().to_string();
                         {
                             let mut cur = shared.current_pkgs.lock().unwrap();
-                            *cur = pkgs.clone();
+                            *cur = pkgs;
                             apply_filter(app, &cur, &filter);
                         }
                         state.set_last_fetched_str("just now".into());
                         state.set_status_text(
-                            format!("Fetched {} packages successfully.", pkgs.len()).into(),
+                            format!("Fetched {} packages successfully.", count).into(),
                         );
                     }
                     Err(err) => {
@@ -1187,6 +1186,10 @@ fn trigger_last_updated_fetch(
 
     spawn_bg(shared, rx, tx, || {
         let res = client::fetch_last_updated().map_err(|e| e.to_string());
+        // Write the cache on the worker thread so the UI thread never blocks on disk.
+        if let Ok(pkgs) = &res {
+            storage::save(pkgs, chrono::Utc::now());
+        }
         BackgroundMsg::LastUpdatedFetched(res)
     });
 }
