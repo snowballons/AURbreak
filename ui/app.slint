@@ -73,6 +73,7 @@ export global AppState {
 
     // Search tab state
     in-out property <string> search-query: "";
+    in-out property <bool> search-focus-request: false; // set by the "/" shortcut
     in-out property <int> search-by: 1; // default to name-desc (index 1)
     in-out property <int> search-page: 1;
     in-out property <int> search-total-pages: 1;
@@ -462,6 +463,21 @@ component SearchBar inherits Rectangle {
     in-out property <int> spinner-frame: 0;  // drives animated spinner glyph
     // Which suggestion row is highlighted (-1 = none)
     in-out property <int> suggestion-index: -1;
+    in-out property <bool> focus-requested: false;
+
+    public function focus-input() {
+        search-input.focus();
+    }
+
+    // Focus the input on the UI tick after the tab and the element exist.
+    Timer {
+        interval: 1ms;
+        running: root.focus-requested;
+        triggered => {
+            root.focus-requested = false;
+            root.focus-input();
+        }
+    }
 
     callback search-requested(string, int, int);
     callback page-changed(int);
@@ -2377,10 +2393,13 @@ export component AppWindow inherits Window {
                     return accept;
                 }
             }
-            // "/" focuses the search tab and positions cursor in the search input
+            // "/" switches to the search tab and focuses the search input.
             if (ev.text == "/") {
-                if (!AppState.show-settings && AppState.active-tab != 2) {
-                    AppLogic.tab-changed(2);
+                if (!AppState.show-settings) {
+                    if (AppState.active-tab != 2) {
+                        AppLogic.tab-changed(2);
+                    }
+                    AppState.search-focus-request = true;
                     return accept;
                 }
             }
@@ -2599,6 +2618,7 @@ export component AppWindow inherits Window {
                 search-error <=> AppState.search-error;
                 search-history <=> AppState.search-history;
                 spinner-frame <=> AppState.spinner-frame;
+                focus-requested <=> AppState.search-focus-request;
 
                 search-requested(query, by, page) => { AppLogic.search-requested(query, by, page); }
                 page-changed(page) => { AppLogic.search-page-changed(page); }
