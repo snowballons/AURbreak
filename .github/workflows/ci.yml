@@ -126,14 +126,31 @@ jobs:
 
       - name: Verify generated snapshot files
         run: |
+          set -euo pipefail
           ls -la /tmp/ci-snapshots
-          test -f /tmp/ci-snapshots/aur-view-last-modified.png
-          test -f /tmp/ci-snapshots/aur-view-last-modified-dark.png
-          test -f /tmp/ci-snapshots/aur-view-search.png
-          test -f /tmp/ci-snapshots/aur-view-detail.png
-          test -f /tmp/ci-snapshots/aur-view-detail-dark.png
-          test -f /tmp/ci-snapshots/aur-view-settings.png
-          test -f /tmp/ci-snapshots/aur-view-settings-dark.png
+          for name in \
+            aur-view-last-modified.png \
+            aur-view-last-modified-dark.png \
+            aur-view-search.png \
+            aur-view-detail.png \
+            aur-view-detail-dark.png \
+            aur-view-settings.png \
+            aur-view-settings-dark.png
+          do
+            file="/tmp/ci-snapshots/$name"
+            test -f "$file"
+            dims=$(identify -format "%wx%h" "$file")
+            if [ "$dims" != "1080x720" ]; then
+              echo "Unexpected size $dims for $name"
+              exit 1
+            fi
+            stddev=$(identify -format "%[fx:standard_deviation]" "$file")
+            echo "$name: $dims stddev=$stddev"
+            awk -v s="$stddev" 'BEGIN { exit !(s > 0.01) }' || {
+              echo "Snapshot looks blank: $name (stddev=$stddev)"
+              exit 1
+            }
+          done
 
       - name: Upload UI snapshot artifacts
         uses: actions/upload-artifact@v4
