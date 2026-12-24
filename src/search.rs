@@ -1,4 +1,5 @@
 use super::*;
+use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -46,6 +46,9 @@ directories = "6.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 open = "5.4.5"
 
+[dev-dependencies]
+png = "0.18"
+
 [build-dependencies]
 slint-build = "1.18.1"
 

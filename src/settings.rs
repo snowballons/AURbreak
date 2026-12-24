@@ -1,4 +1,5 @@
 use super::*;
+use slint::ComponentHandle;
 
 /// Register settings and preference callbacks.
 pub fn register(ui: &AppWindow, shared: &Arc<Shared>) {

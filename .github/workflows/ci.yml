@@ -122,7 +122,7 @@ jobs:
       - name: Generate headless snapshots using virtual framebuffer & software renderer
         run: |
           mkdir -p /tmp/ci-snapshots
-          xvfb-run -a env SLINT_BACKEND=winit-software cargo run -- --snapshot /tmp/ci-snapshots
+          xvfb-run -a env SLINT_BACKEND=winit-software cargo run --example snapshot -- /tmp/ci-snapshots
 
       - name: Verify generated snapshot files
         run: |

@@ -1,4 +1,5 @@
 use super::*;
+use slint::ComponentHandle;
 
 /// Register package detail pane callbacks.
 pub fn register(

@@ -446,6 +446,7 @@ dependencies = [
  "chrono",
  "directories",
  "open",
+ "png",
  "reqwest",
  "serde",
  "serde_json",

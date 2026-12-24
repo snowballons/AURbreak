@@ -1,4 +1,5 @@
 use super::*;
+use slint::ComponentHandle;
 
 /// Register the header window-control callbacks.
 pub fn register(ui: &AppWindow) {
