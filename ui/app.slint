@@ -35,6 +35,12 @@ struct ThemePalette {
     badge-pop-bg: color,
 }
 
+struct ThemeChoice {
+    id: int,
+    icon: string,
+    title: string,
+}
+
 // Palette table indexed by palette id.
 // 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light.
 // Adding a theme means adding one branch here, not editing every token.
@@ -1655,6 +1661,17 @@ component SettingsSectionCard inherits Rectangle {
 component SettingsView inherits Rectangle {
     background: transparent;
 
+    // One data row per theme button.
+    private property <[ThemeChoice]> theme-choices: [
+        { id: 0, icon: "💻", title: "System Default" },
+        { id: 1, icon: "🌙", title: "Dark Theme" },
+        { id: 2, icon: "☀️", title: "Light Theme" },
+        { id: 3, icon: "❄️", title: "Nord" },
+        { id: 4, icon: "🦇", title: "Dracula" },
+        { id: 5, icon: "🐱", title: "Catppuccin" },
+        { id: 6, icon: "🌅", title: "Solarized Light" },
+    ];
+
     VerticalLayout {
         spacing: 14px;
 
@@ -1729,82 +1746,16 @@ component SettingsView inherits Rectangle {
                         spacing: 10px;
                         alignment: start;
 
-                        HorizontalLayout {
+                        FlexboxLayout {
                             spacing: 10px;
-                            alignment: start;
 
-                            ThemeButton {
-                                icon: "💻";
-                                title: "System Default";
-                                active: Theme.theme-mode == 0;
+                            for choice in root.theme-choices: ThemeButton {
+                                icon: choice.icon;
+                                title: choice.title;
+                                active: Theme.theme-mode == choice.id;
                                 clicked => {
-                                    Theme.theme-mode = 0;
-                                    AppLogic.theme-mode-changed(0);
-                                }
-                            }
-
-                            ThemeButton {
-                                icon: "🌙";
-                                title: "Dark Theme";
-                                active: Theme.theme-mode == 1;
-                                clicked => {
-                                    Theme.theme-mode = 1;
-                                    AppLogic.theme-mode-changed(1);
-                                }
-                            }
-
-                            ThemeButton {
-                                icon: "☀️";
-                                title: "Light Theme";
-                                active: Theme.theme-mode == 2;
-                                clicked => {
-                                    Theme.theme-mode = 2;
-                                    AppLogic.theme-mode-changed(2);
-                                }
-                            }
-                        }
-
-                        HorizontalLayout {
-                            spacing: 10px;
-                            alignment: start;
-
-                            ThemeButton {
-                                icon: "❄️";
-                                title: "Nord";
-                                active: Theme.theme-mode == 3;
-                                clicked => {
-                                    Theme.theme-mode = 3;
-                                    AppLogic.theme-mode-changed(3);
-                                }
-                            }
-
-                            ThemeButton {
-                                icon: "🦇";
-                                title: "Dracula";
-                                active: Theme.theme-mode == 4;
-                                clicked => {
-                                    Theme.theme-mode = 4;
-                                    AppLogic.theme-mode-changed(4);
-                                }
-                            }
-
-                            ThemeButton {
-                                icon: "🐱";
-                                title: "Catppuccin";
-                                active: Theme.theme-mode == 5;
-                                clicked => {
-                                    Theme.theme-mode = 5;
-                                    AppLogic.theme-mode-changed(5);
-                                }
-                            }
-
-                            ThemeButton {
-                                icon: "🌅";
-                                title: "Solarized Light";
-                                active: Theme.theme-mode == 6;
-                                clicked => {
-                                    Theme.theme-mode = 6;
-                                    AppLogic.theme-mode-changed(6);
+                                    Theme.theme-mode = choice.id;
+                                    AppLogic.theme-mode-changed(choice.id);
                                 }
                             }
                         }
