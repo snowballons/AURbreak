@@ -123,6 +123,11 @@ export global AppLogic {
     callback open-url(string);
     callback tab-changed(int);
 
+    // Window control callbacks
+    callback window-minimize();
+    callback window-toggle-maximize();
+    callback window-close();
+
     // Settings callbacks
     callback toggle-settings();
     callback close-settings();
@@ -223,6 +228,35 @@ component ThemeButton inherits Rectangle {
             color: root.active ? #ffffff : Theme.text-primary;
             vertical-alignment: center;
         }
+    }
+}
+
+// Window control button (minimize, maximize, close) in the header
+component WindowButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> danger: false;
+    callback clicked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 6px;
+    background: touch.has-hover ? (root.danger ? Theme.warning : Theme.card-bg-hover) : Theme.card-bg;
+    border-width: 1px;
+    border-color: touch.has-hover && root.danger ? Theme.warning : Theme.border-default;
+    animate background { duration: 120ms; }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Text {
+        text: root.icon;
+        font-size: 14px;
+        font-weight: 600;
+        color: touch.has-hover && root.danger ? #ffffff : Theme.text-primary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
     }
 }
 
@@ -2518,6 +2552,21 @@ export component AppWindow inherits Window {
                                 vertical-alignment: center;
                             }
                         }
+                    }
+
+                    // Window controls: minimize, maximize/restore, close
+                    WindowButton {
+                        icon: "—";
+                        clicked => { AppLogic.window-minimize(); }
+                    }
+                    WindowButton {
+                        icon: "□";
+                        clicked => { AppLogic.window-toggle-maximize(); }
+                    }
+                    WindowButton {
+                        icon: "✕";
+                        danger: true;
+                        clicked => { AppLogic.window-close(); }
                     }
                 }
             }
