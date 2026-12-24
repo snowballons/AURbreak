@@ -2583,7 +2583,7 @@ export component AppWindow inherits Window {
                         clicked => { AppLogic.window-minimize(); }
                     }
                     WindowButton {
-                        icon: "□";
+                        icon: root.maximized ? "❐" : "□";
                         clicked => { AppLogic.window-toggle-maximize(); }
                     }
                     WindowButton {
