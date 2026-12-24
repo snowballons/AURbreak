@@ -263,6 +263,13 @@ pub enum FetchError {
     },
 }
 
+impl FetchError {
+    /// True when the AUR answered HTTP 429 (rate limit).
+    pub fn is_rate_limited(&self) -> bool {
+        matches!(self, FetchError::Http { status: 429, .. })
+    }
+}
+
 impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

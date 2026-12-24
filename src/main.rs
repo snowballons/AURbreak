@@ -3,7 +3,7 @@ slint::include_modules!();
 mod client;
 mod storage;
 
-use client::{AurPackage, DetailPackage, RssPackage, SearchBy, SearchResult};
+use client::{AurPackage, DetailPackage, FetchError, RssPackage, SearchBy, SearchResult};
 use slint::VecModel;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -13,11 +13,11 @@ use std::thread;
 
 #[allow(clippy::enum_variant_names, clippy::large_enum_variant)]
 enum BackgroundMsg {
-    LastUpdatedFetched(Result<Vec<AurPackage>, String>),
-    RssFetched(Result<Vec<RssPackage>, String>),
-    SearchFetched(u64, Result<SearchResult, String>),
-    SuggestFetched(u64, Result<Vec<String>, String>),
-    DetailFetched(u64, Result<DetailPackage, String>),
+    LastUpdatedFetched(Result<Vec<AurPackage>, FetchError>),
+    RssFetched(Result<Vec<RssPackage>, FetchError>),
+    SearchFetched(u64, Result<SearchResult, FetchError>),
+    SuggestFetched(u64, Result<Vec<String>, FetchError>),
+    DetailFetched(u64, Result<DetailPackage, FetchError>),
 }
 
 fn search_haystack(p: &AurPackage) -> String {
@@ -107,6 +107,19 @@ pub fn save_snapshot(ui: &AppWindow, output_path: &str) -> Result<(), Box<dyn st
         return Err(format!("convert command failed with status: {status}").into());
     }
     Ok(())
+}
+
+/// Pause network actions after a 429. Returns true when the error was a rate limit.
+fn handle_rate_limit(state: &AppState, err: &FetchError) -> bool {
+    if err.is_rate_limited() {
+        state.set_rate_limited(true);
+        state.set_status_text(
+            "AUR rate limit hit. Refresh and search are paused for 10 seconds.".into(),
+        );
+        true
+    } else {
+        false
+    }
 }
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
@@ -254,7 +267,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     }
                 }
                 Err(err) => {
-                    if state.get_active_tab() == 0 {
+                    if !handle_rate_limit(&state, &err) && state.get_active_tab() == 0 {
                         state.set_status_text(format!("Fetch failed: {}", err).into());
                     }
                 }
@@ -298,7 +311,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     }
                 }
                 Err(err) => {
-                    if state.get_active_tab() == 1 {
+                    if !handle_rate_limit(&state, &err) && state.get_active_tab() == 1 {
                         state.set_status_text(format!("RSS fetch failed: {}", err).into());
                     }
                 }
@@ -359,22 +372,29 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     }
                 }
                 Err(err) => {
-                    if active {
+                    let limited = handle_rate_limit(&state, &err);
+                    if active && !limited {
                         state.set_status_text(format!("Search failed: {}", err).into());
                     }
-                    state.set_search_error(err.into());
+                    state.set_search_error(err.to_string().into());
                 }
             }
         }
         BackgroundMsg::SuggestFetched(id, res) => {
-            if id == current_id(&shared.suggest_seq)
-                && let Ok(suggestions) = res
-            {
-                let shared_strings: Vec<slint::SharedString> =
-                    suggestions.into_iter().map(|s| s.into()).collect();
-                state.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
-                    shared_strings,
-                )));
+            if id != current_id(&shared.suggest_seq) {
+                return;
+            }
+            match res {
+                Ok(suggestions) => {
+                    let shared_strings: Vec<slint::SharedString> =
+                        suggestions.into_iter().map(|s| s.into()).collect();
+                    state.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
+                        shared_strings,
+                    )));
+                }
+                Err(err) => {
+                    handle_rate_limit(&state, &err);
+                }
             }
         }
         BackgroundMsg::DetailFetched(id, res) => {
@@ -475,7 +495,9 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     );
                 }
                 Err(err) => {
-                    state.set_status_text(format!("Detail fetch failed: {}", err).into());
+                    if !handle_rate_limit(&state, &err) {
+                        state.set_status_text(format!("Detail fetch failed: {}", err).into());
+                    }
                 }
             }
         }
@@ -830,7 +852,11 @@ fn main() {
     let shared_refresh = Arc::clone(&shared);
     ui.global::<AppLogic>().on_refresh_requested(move || {
         if let Some(app) = ui_weak.upgrade() {
-            let tab = app.global::<AppState>().get_active_tab();
+            let state = app.global::<AppState>();
+            if state.get_rate_limited() {
+                return;
+            }
+            let tab = state.get_active_tab();
             if tab == 0 {
                 trigger_last_updated_fetch(&app, &shared_refresh, &rx_refresh, &tx_refresh);
             } else if tab == 1 {
@@ -852,7 +878,7 @@ fn main() {
                     let tx = tx_refresh.clone();
                     spawn_bg(&shared, &rx, &tx, move || {
                         let res =
-                            client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
+                            client::search_packages(&query, Some(by));
                         BackgroundMsg::SearchFetched(id, res)
                     });
                 }
@@ -1055,6 +1081,9 @@ fn main() {
         .on_search_requested(move |query, by, _page| {
             if let Some(app) = ui_weak.upgrade() {
                 let state = app.global::<AppState>();
+                if state.get_rate_limited() {
+                    return;
+                }
                 let q = query.to_string();
                 state.set_search_loading(true);
                 state.set_search_error("".into()); // clear any prior error
@@ -1079,7 +1108,7 @@ fn main() {
                 let rx = Arc::clone(&rx_search);
                 let tx = tx_search.clone();
                 spawn_bg(&shared, &rx, &tx, move || {
-                    let res = client::search_packages(&q, Some(by)).map_err(|e| e.to_string());
+                    let res = client::search_packages(&q, Some(by));
                     BackgroundMsg::SearchFetched(id, res)
                 });
             }
@@ -1097,7 +1126,11 @@ fn main() {
         let prefix_str = prefix.to_string();
         // Every keystroke invalidates any earlier suggestion request.
         let id = next_id(&shared_suggest.suggest_seq);
-        if prefix_str.len() < 2 {
+        if prefix_str.len() < 2
+            || ui_weak
+                .upgrade()
+                .is_some_and(|app| app.global::<AppState>().get_rate_limited())
+        {
             // Cancel a pending debounce so an older longer prefix cannot fire.
             debounce_timer.borrow().stop();
             // Clear stale suggestions immediately when the input is too short.
@@ -1127,7 +1160,7 @@ fn main() {
                 let rx = Arc::clone(&rx);
                 let tx = tx.clone();
                 spawn_bg(&shared, &rx, &tx, move || {
-                    let res = client::suggest_packages(&p).map_err(|e| e.to_string());
+                    let res = client::suggest_packages(&p);
                     BackgroundMsg::SuggestFetched(id, res)
                 });
             },
@@ -1160,6 +1193,9 @@ fn main() {
     ui.global::<AppLogic>().on_search_by_changed(move |by| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
+            if state.get_rate_limited() {
+                return;
+            }
             let query = state.get_search_query().to_string();
             if query.is_empty() {
                 return;
@@ -1174,7 +1210,7 @@ fn main() {
             let rx = Arc::clone(&rx_by);
             let tx = tx_by.clone();
             spawn_bg(&shared, &rx, &tx, move || {
-                let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
+                let res = client::search_packages(&query, Some(by));
                 BackgroundMsg::SearchFetched(id, res)
             });
         }
@@ -1218,9 +1254,7 @@ fn main() {
             let rx = Arc::clone(&rx_detail);
             let tx = tx_detail.clone();
             spawn_bg(&shared, &rx, &tx, move || {
-                let res = client::get_package_info(&name_str)
-                    .map_err(|e| e.to_string())
-                    .map(DetailPackage::from_detailed);
+                let res = client::get_package_info(&name_str).map(DetailPackage::from_detailed);
                 BackgroundMsg::DetailFetched(id, res)
             });
         }
@@ -1257,6 +1291,9 @@ fn main() {
     ui.global::<AppLogic>().on_retry_search(move || {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
+            if state.get_rate_limited() {
+                return;
+            }
             let query = state.get_search_query().to_string();
             if query.is_empty() {
                 return;
@@ -1273,7 +1310,7 @@ fn main() {
             let rx = Arc::clone(&rx_retry);
             let tx = tx_retry.clone();
             spawn_bg(&shared, &rx, &tx, move || {
-                let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
+                let res = client::search_packages(&query, Some(by));
                 BackgroundMsg::SearchFetched(id, res)
             });
         }
@@ -1314,11 +1351,14 @@ fn trigger_last_updated_fetch(
     tx: &mpsc::Sender<BackgroundMsg>,
 ) {
     let state = app.global::<AppState>();
+    if state.get_rate_limited() {
+        return;
+    }
     state.set_last_updated_loading(true);
     state.set_status_text("Fetching latest modified packages from aur.archlinux.org…".into());
 
     spawn_bg(shared, rx, tx, || {
-        let res = client::fetch_last_updated().map_err(|e| e.to_string());
+        let res = client::fetch_last_updated();
         // Write the cache on the worker thread so the UI thread never blocks on disk.
         if let Ok(pkgs) = &res {
             storage::save(pkgs, chrono::Utc::now());
@@ -1334,11 +1374,14 @@ fn trigger_rss_fetch(
     tx: &mpsc::Sender<BackgroundMsg>,
 ) {
     let state = app.global::<AppState>();
+    if state.get_rate_limited() {
+        return;
+    }
     state.set_rss_loading(true);
     state.set_status_text("Fetching newest RSS submissions from aur.archlinux.org…".into());
 
     spawn_bg(shared, rx, tx, || {
-        let res = client::fetch_rss_newest().map_err(|e| e.to_string());
+        let res = client::fetch_rss_newest();
         BackgroundMsg::RssFetched(res)
     });
 }

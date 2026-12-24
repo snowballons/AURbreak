@@ -164,6 +164,8 @@ export global AppState {
     in-out property <bool> last-updated-loading: false;
     in-out property <bool> rss-loading: false;
     out property <bool> loading: last-updated-loading || rss-loading;
+    // Set after HTTP 429; clears after a short pause and disables network buttons.
+    in-out property <bool> rate-limited: false;
     in-out property <string> status-text: "Ready";
     in-out property <int> active-tab: 0; // 0 = Last Updated, 1 = Newest Submissions, 2 = Search
     in-out property <string> last-fetched-str: "";
@@ -555,6 +557,7 @@ component SearchBar inherits Rectangle {
     in-out property <string> query: "";
     in-out property <int> by: 1;
     in-out property <bool> loading: false;
+    in-out property <bool> rate-limited: false;
     in-out property <int> page: 1;
     in-out property <int> total-pages: 1;
     in-out property <int> result-count: 0;
@@ -618,7 +621,7 @@ component SearchBar inherits Rectangle {
                     root.get-suggestions(root.query);
                 }
                 accepted => {
-                    if (root.query != "" && !root.loading) {
+                    if (root.query != "" && !root.loading && !root.rate-limited) {
                         root.suggestion-index = -1;
                         root.search-requested(root.query, root.by, 1);
                     }
@@ -677,18 +680,18 @@ component SearchBar inherits Rectangle {
             Rectangle {
                 height: 34px;
                 border-radius: 6px;
-                background: (!root.loading && root.query != "")
+                background: (!root.loading && !root.rate-limited && root.query != "")
                     ? (search-btn-touch.has-hover ? #0369a1 : #0284c7)
                     : Theme.pill-bg;
                 border-width: 1px;
-                border-color: (!root.loading && root.query != "")
+                border-color: (!root.loading && !root.rate-limited && root.query != "")
                     ? #0284c7
                     : Theme.border-subtle;
                 animate background { duration: 150ms; }
 
                 search-btn-touch := TouchArea {
-                    mouse-cursor: (!root.loading && root.query != "") ? pointer : default;
-                    enabled: !root.loading && root.query != "";
+                    mouse-cursor: (!root.loading && !root.rate-limited && root.query != "") ? pointer : default;
+                    enabled: !root.loading && !root.rate-limited && root.query != "";
                     clicked => {
                         root.suggestion-index = -1;
                         root.search-requested(root.query, root.by, 1);
@@ -2427,6 +2430,13 @@ export component AppWindow inherits Window {
             triggered => { AppState.tab-opacity = 1.0; }
         }
 
+        // End the post-429 pause after 10 seconds.
+        Timer {
+            interval: 10s;
+            running: AppState.rate-limited;
+            triggered => { AppState.rate-limited = false; }
+        }
+
         key-pressed(ev) => {
             if (ev.text == Key.Escape) {
                 if (AppState.show-settings) {
@@ -2566,8 +2576,8 @@ export component AppWindow inherits Window {
                         animate background { duration: 150ms; }
 
                         refresh-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            enabled: !AppState.loading;
+                            mouse-cursor: (!AppState.loading && !AppState.rate-limited) ? pointer : default;
+                            enabled: !AppState.loading && !AppState.rate-limited;
                             clicked => { AppLogic.refresh-requested(); }
                         }
 
@@ -2669,6 +2679,7 @@ export component AppWindow inherits Window {
                 query <=> AppState.search-query;
                 by <=> AppState.search-by;
                 loading <=> AppState.search-loading;
+                rate-limited <=> AppState.rate-limited;
                 page <=> AppState.search-page;
                 total-pages <=> AppState.search-total-pages;
                 result-count <=> AppState.search-result-count;
