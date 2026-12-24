@@ -162,7 +162,7 @@ pub fn save(packages: &[AurPackage], fetched_at: DateTime<Utc>) {
 /// Persistent user settings configuration
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
-    pub theme_mode: i32,        // 0 = System, 1 = Dark, 2 = Light
+    pub theme_mode: i32,        // 0 = System, 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light
     pub aur_helper: String,     // "yay", "paru", "pikaur", "aura", "pacman"
     pub default_search_by: i32, // 0..7 (SearchBy enum index)
     pub search_page_size: i32,  // 25, 50, 100
@@ -263,10 +263,15 @@ pub fn load_config() -> AppConfig {
     if !path.exists() {
         return AppConfig::default();
     }
-    match std::fs::read(&path) {
+    let mut cfg: AppConfig = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
         Err(_) => AppConfig::default(),
+    };
+    // Ignore unknown theme ids from newer or hand-edited config files.
+    if !(0..=6).contains(&cfg.theme_mode) {
+        cfg.theme_mode = 0;
     }
+    cfg
 }
 
 /// Persist configuration atomically to disk.
