@@ -47,16 +47,10 @@ where
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PackageBasic {
-    #[serde(rename = "ID")]
-    pub id: i64,
     #[serde(rename = "Name")]
     pub name: String,
     #[serde(rename = "Description")]
     pub description: Option<String>,
-    #[serde(rename = "PackageBaseID")]
-    pub package_base_id: i64,
-    #[serde(rename = "PackageBase")]
-    pub package_base: String,
     #[serde(rename = "Maintainer")]
     pub maintainer: Option<String>,
     #[serde(rename = "NumVotes", default)]
@@ -75,13 +69,10 @@ pub struct PackageBasic {
     pub out_of_date: Option<i64>,
     #[serde(rename = "Version", default)]
     pub version: String,
-    #[serde(rename = "URLPath")]
-    pub url_path: Option<String>,
     #[serde(rename = "URL")]
     pub url: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PackageDetailed {
     #[serde(flatten)]
@@ -178,15 +169,9 @@ pub struct SearchResult {
     pub error: Option<String>,
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InfoResult {
-    pub resultcount: i32,
-    #[serde(rename = "type")]
-    pub result_type: String,
-    pub version: i32,
     pub results: Vec<PackageDetailed>,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
@@ -230,19 +215,6 @@ impl SearchBy {
         ]
     }
 
-    #[allow(dead_code)]
-    pub fn label(&self) -> &'static str {
-        match self {
-            SearchBy::Name => "Name",
-            SearchBy::NameDesc => "Name (desc)",
-            SearchBy::Depends => "Depends",
-            SearchBy::CheckDepends => "Check Depends",
-            SearchBy::OptDepends => "Opt Depends",
-            SearchBy::MakeDepends => "Make Depends",
-            SearchBy::Maintainer => "Maintainer",
-            SearchBy::Submitter => "Submitter",
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -411,7 +383,6 @@ pub fn search_packages(arg: &str, by: Option<SearchBy>) -> Result<SearchResult, 
     serde_json::from_str(&json).map_err(|e| FetchError::Network(e.to_string()))
 }
 
-#[allow(dead_code)]
 /// Get detailed info for a single package via RPC v5.
 pub fn get_package_info(name: &str) -> Result<PackageDetailed, FetchError> {
     let client = http_client()?;
@@ -435,59 +406,12 @@ pub fn get_package_info(name: &str) -> Result<PackageDetailed, FetchError> {
         .ok_or_else(|| FetchError::Network("Package not found".to_string()))
 }
 
-#[allow(dead_code)]
-/// Get detailed info for multiple packages via RPC v5.
-/// Uses GET with repeated `arg[]` query parameters.
-pub fn get_multi_info(names: &[&str]) -> Result<Vec<PackageDetailed>, FetchError> {
-    if names.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let client = http_client()?;
-    let mut query = Vec::with_capacity(names.len());
-    for name in names {
-        query.push(("arg[]", *name));
-    }
-
-    let resp = client
-        .get("https://aur.archlinux.org/rpc/v5/info")
-        .query(&query)
-        .send()
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    let resp = check_status(resp)?;
-
-    let json = resp
-        .text()
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    let result: InfoResult =
-        serde_json::from_str(&json).map_err(|e| FetchError::Network(e.to_string()))?;
-
-    Ok(result.results)
-}
-
 /// Get package name suggestions (autocomplete) via RPC v5.
 pub fn suggest_packages(prefix: &str) -> Result<Vec<String>, FetchError> {
     let client = http_client()?;
 
     let resp = client
         .get(path_url("https://aur.archlinux.org/rpc/v5/suggest", prefix)?)
-        .send()
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    let resp = check_status(resp)?;
-
-    let json = resp
-        .text()
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-    serde_json::from_str(&json).map_err(|e| FetchError::Network(e.to_string()))
-}
-
-#[allow(dead_code)]
-/// Get package base name suggestions via RPC v5.
-pub fn suggest_pkgbases(prefix: &str) -> Result<Vec<String>, FetchError> {
-    let client = http_client()?;
-
-    let resp = client
-        .get(path_url("https://aur.archlinux.org/rpc/v5/suggest-pkgbase", prefix)?)
         .send()
         .map_err(|e| FetchError::Network(e.to_string()))?;
     let resp = check_status(resp)?;
@@ -752,8 +676,6 @@ mod tests {
         assert_eq!(all.len(), 8);
 
         // Test label
-        assert_eq!(SearchBy::Name.label(), "Name");
-        assert_eq!(SearchBy::NameDesc.label(), "Name (desc)");
     }
 
     #[test]
@@ -783,10 +705,8 @@ mod tests {
         }
         "#;
         let pkg: PackageBasic = serde_json::from_str(json).expect("deserialize failed");
-        assert_eq!(pkg.id, 12345);
         assert_eq!(pkg.name, "test-package");
         assert_eq!(pkg.description, Some("A test package".to_string()));
-        assert_eq!(pkg.package_base_id, 100);
         assert_eq!(pkg.maintainer, Some("tester".to_string()));
         assert_eq!(pkg.num_votes, 42);
         assert_eq!(pkg.popularity, 1.5);
@@ -821,7 +741,6 @@ mod tests {
         assert_eq!(pkg.description, None);
         assert_eq!(pkg.maintainer, None);
         assert_eq!(pkg.out_of_date, None);
-        assert_eq!(pkg.url_path, None);
         assert_eq!(pkg.url, None);
     }
 
@@ -951,8 +870,6 @@ mod tests {
         }
         "#;
         let result: InfoResult = serde_json::from_str(json).expect("deserialize failed");
-        assert_eq!(result.resultcount, 1);
-        assert_eq!(result.result_type, "multiinfo");
         assert_eq!(result.results.len(), 1);
         let pkg = &result.results[0];
         assert_eq!(pkg.basic.name, "detailed-pkg");
@@ -987,7 +904,6 @@ mod tests {
         }
         "#;
         let result: InfoResult = serde_json::from_str(json).expect("deserialize failed");
-        assert_eq!(result.resultcount, 1);
         let pkg = &result.results[0];
         assert_eq!(pkg.basic.name, "minimal-pkg");
         assert!(pkg.license.is_empty());
