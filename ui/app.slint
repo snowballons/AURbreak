@@ -262,6 +262,20 @@ export global AppLogic {
     callback close-detail();
 }
 
+// Invisible keyboard focus handler used by custom buttons.
+component KeyFocus inherits FocusScope {
+    callback activate();
+
+    width: 0px;
+    key-pressed(event) => {
+        if (event.text == Key.Space || event.text == Key.Return) {
+            root.activate();
+            return accept;
+        }
+        return reject;
+    }
+}
+
 // Navigation Tab Component
 component NavTab inherits Rectangle {
     in property <string> title;
@@ -272,10 +286,16 @@ component NavTab inherits Rectangle {
     height: 32px;
     border-radius: 6px;
     background: root.active ? Theme.card-bg : (touch.has-hover ? Theme.card-bg-hover : Colors.transparent);
-    border-width: root.active ? 1px : 0px;
-    border-color: Theme.border-subtle;
+    border-width: root.active || key-focus.has-focus ? 1px : 0px;
+    border-color: key-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: key-focus;
 
     animate background { duration: 150ms; }
+
+    key-focus := KeyFocus { activate => { root.clicked(); } }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -315,8 +335,14 @@ component ThemeButton inherits Rectangle {
     border-radius: 6px;
     background: root.active ? Theme.pill-active-bg : (touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
     border-width: 1px;
-    border-color: root.active ? Theme.border-selected : Theme.border-subtle;
+    border-color: root.active || key-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: key-focus;
     animate background { duration: 150ms; }
+
+    key-focus := KeyFocus { activate => { root.clicked(); } }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -342,6 +368,7 @@ component ThemeButton inherits Rectangle {
 // Window control button (minimize, maximize, close) in the header
 component WindowButton inherits Rectangle {
     in property <string> icon;
+    in property <string> label;
     in property <bool> danger: false;
     callback clicked();
 
@@ -350,8 +377,14 @@ component WindowButton inherits Rectangle {
     border-radius: 6px;
     background: touch.has-hover ? (root.danger ? Theme.warning : Theme.card-bg-hover) : Theme.card-bg;
     border-width: 1px;
-    border-color: touch.has-hover && root.danger ? Theme.warning : Theme.border-default;
+    border-color: touch.has-hover && root.danger ? Theme.warning : (key-focus.has-focus ? Theme.border-selected : Theme.border-default);
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: key-focus;
     animate background { duration: 120ms; }
+
+    key-focus := KeyFocus { activate => { root.clicked(); } }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -391,6 +424,15 @@ component PackageCard inherits Rectangle {
     animate background { duration: 150ms; }
     animate border-color { duration: 150ms; }
     animate opacity { duration: 120ms; easing: ease-out; }
+
+    accessible-role: button;
+    accessible-label: "Inspect package " + root.pkg.name;
+    accessible-action-default => { AppLogic.show-package-detail(root.pkg.name); }
+    forward-focus: key-focus;
+
+    key-focus := KeyFocus {
+        activate => { AppLogic.show-package-detail(root.pkg.name); }
+    }
 
     touch := TouchArea {
         mouse-cursor: pointer;
@@ -684,10 +726,27 @@ component SearchBar inherits Rectangle {
                     ? (search-btn-touch.has-hover ? #0369a1 : #0284c7)
                     : Theme.pill-bg;
                 border-width: 1px;
-                border-color: (!root.loading && !root.rate-limited && root.query != "")
-                    ? #0284c7
-                    : Theme.border-subtle;
+                border-color: search-focus.has-focus ? Theme.border-selected
+                    : ((!root.loading && !root.rate-limited && root.query != "") ? #0284c7 : Theme.border-subtle);
+                accessible-role: button;
+                accessible-label: "Search AUR";
+                accessible-enabled: !root.loading && !root.rate-limited && root.query != "";
+                accessible-action-default => {
+                    if (!root.loading && !root.rate-limited && root.query != "") {
+                        root.suggestion-index = -1;
+                        root.search-requested(root.query, root.by, 1);
+                    }
+                }
+                forward-focus: search-focus;
                 animate background { duration: 150ms; }
+
+                search-focus := KeyFocus {
+                    enabled: !root.loading && !root.rate-limited && root.query != "";
+                    activate => {
+                        root.suggestion-index = -1;
+                        root.search-requested(root.query, root.by, 1);
+                    }
+                }
 
                 search-btn-touch := TouchArea {
                     mouse-cursor: (!root.loading && !root.rate-limited && root.query != "") ? pointer : default;
@@ -761,6 +820,12 @@ component SearchBar inherits Rectangle {
                         height: 20px;
                         border-radius: 4px;
                         background: clrhist-touch.has-hover ? Theme.card-bg-hover : Colors.transparent;
+                        accessible-role: button;
+                        accessible-label: "Clear search history";
+                        accessible-action-default => { root.clear-history(); }
+                        forward-focus: clrhist-focus;
+
+                        clrhist-focus := KeyFocus { activate => { root.clear-history(); } }
 
                         clrhist-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -788,7 +853,25 @@ component SearchBar inherits Rectangle {
                     background: idx == root.suggestion-index
                         ? Theme.card-bg-selected
                         : (sug-touch.has-hover ? Theme.card-bg-hover : Colors.transparent);
+                    accessible-role: button;
+                    accessible-label: item;
+                    accessible-action-default => {
+                        root.query = item;
+                        root.suggestion-index = -1;
+                        root.dismiss-suggestions();
+                        root.search-requested(item, root.by, 1);
+                    }
+                    forward-focus: sug-focus;
                     animate background { duration: 100ms; }
+
+                    sug-focus := KeyFocus {
+                        activate => {
+                            root.query = item;
+                            root.suggestion-index = -1;
+                            root.dismiss-suggestions();
+                            root.search-requested(item, root.by, 1);
+                        }
+                    }
 
                     sug-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -927,7 +1010,13 @@ component SearchBar inherits Rectangle {
                     background: retry-touch.has-hover ? Theme.warning : Theme.section-bg;
                     border-width: 1px;
                     border-color: Theme.warning;
+                    accessible-role: button;
+                    accessible-label: "Retry search";
+                    accessible-action-default => { root.retry-search(); }
+                    forward-focus: retry-focus;
                     animate background { duration: 150ms; }
+
+                    retry-focus := KeyFocus { activate => { root.retry-search(); } }
 
                     retry-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -1027,8 +1116,22 @@ component SearchBar inherits Rectangle {
                     border-radius: 13px;
                     background: chip-touch.has-hover ? Theme.pill-active-bg : Theme.pill-bg;
                     border-width: 1px;
-                    border-color: chip-touch.has-hover ? Theme.border-selected : Theme.border-subtle;
+                    border-color: chip-touch.has-hover || chip-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "Search " + hist-item;
+                    accessible-action-default => {
+                        root.query = hist-item;
+                        root.search-requested(hist-item, root.by, 1);
+                    }
+                    forward-focus: chip-focus;
                     animate background { duration: 150ms; }
+
+                    chip-focus := KeyFocus {
+                        activate => {
+                            root.query = hist-item;
+                            root.search-requested(hist-item, root.by, 1);
+                        }
+                    }
 
                     chip-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -1065,8 +1168,14 @@ component SearchBar inherits Rectangle {
                     border-radius: 13px;
                     background: clr-touch.has-hover ? Theme.warning-bg : Colors.transparent;
                     border-width: 1px;
-                    border-color: clr-touch.has-hover ? Theme.warning : Theme.border-subtle;
+                    border-color: clr-touch.has-hover || clr-focus.has-focus ? Theme.warning : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "Clear search history";
+                    accessible-action-default => { root.clear-history(); }
+                    forward-focus: clr-focus;
                     animate background { duration: 150ms; }
+
+                    clr-focus := KeyFocus { activate => { root.clear-history(); } }
 
                     clr-touch := TouchArea {
                         mouse-cursor: pointer;
@@ -1181,8 +1290,16 @@ component PackageDetail inherits Rectangle {
                         border-radius: 6px;
                         background: web-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg;
                         border-width: 1px;
-                        border-color: Theme.border-subtle;
+                        border-color: web-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                        accessible-role: button;
+                        accessible-label: "Open " + root.name + " on the AUR website";
+                        accessible-action-default => { AppLogic.open-pkg-page(root.name); }
+                        forward-focus: web-focus;
                         animate background { duration: 150ms; }
+
+                        web-focus := KeyFocus {
+                            activate => { AppLogic.open-pkg-page(root.name); }
+                        }
 
                         web-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -1211,8 +1328,14 @@ component PackageDetail inherits Rectangle {
                         border-radius: 6px;
                         background: close-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg;
                         border-width: 1px;
-                        border-color: Theme.border-subtle;
+                        border-color: close-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                        accessible-role: button;
+                        accessible-label: "Close package details";
+                        accessible-action-default => { AppLogic.close-detail(); }
+                        forward-focus: close-focus;
                         animate background { duration: 150ms; }
+
+                        close-focus := KeyFocus { activate => { AppLogic.close-detail(); } }
 
                         close-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -1334,8 +1457,16 @@ component PackageDetail inherits Rectangle {
                             border-radius: 4px;
                             background: upstream-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg;
                             border-width: 1px;
-                            border-color: Theme.border-subtle;
+                            border-color: upstream-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "Open upstream URL";
+                            accessible-action-default => { AppLogic.open-url(root.url); }
+                            forward-focus: upstream-focus;
                             animate background { duration: 150ms; }
+
+                            upstream-focus := KeyFocus {
+                                activate => { AppLogic.open-url(root.url); }
+                            }
 
                             upstream-touch := TouchArea {
                                 mouse-cursor: pointer;
@@ -1703,8 +1834,14 @@ component SettingsView inherits Rectangle {
                 background: back-touch.has-hover ? Theme.card-bg-hover : Theme.card-bg;
                 border-radius: 6px;
                 border-width: 1px;
-                border-color: Theme.border-default;
+                border-color: back-focus.has-focus ? Theme.border-selected : Theme.border-default;
+                accessible-role: button;
+                accessible-label: "Back to packages";
+                accessible-action-default => { AppLogic.close-settings(); }
+                forward-focus: back-focus;
                 animate background { duration: 150ms; }
+
+                back-focus := KeyFocus { activate => { AppLogic.close-settings(); } }
 
                 back-touch := TouchArea {
                     mouse-cursor: pointer;
@@ -1781,8 +1918,22 @@ component SettingsView inherits Rectangle {
                                 border-radius: 6px;
                                 background: AppState.aur-helper == "yay" ? Theme.pill-active-bg : (yay-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                 border-width: 1px;
-                                border-color: AppState.aur-helper == "yay" ? Theme.border-selected : Theme.border-subtle;
+                                border-color: AppState.aur-helper == "yay" || yay-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Use yay helper";
+                                accessible-action-default => {
+                                    AppState.aur-helper = "yay";
+                                    AppLogic.aur-helper-changed("yay");
+                                }
+                                forward-focus: yay-focus;
                                 animate background { duration: 150ms; }
+
+                                yay-focus := KeyFocus {
+                                    activate => {
+                                        AppState.aur-helper = "yay";
+                                        AppLogic.aur-helper-changed("yay");
+                                    }
+                                }
 
                                 yay-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1812,8 +1963,22 @@ component SettingsView inherits Rectangle {
                                 border-radius: 6px;
                                 background: AppState.aur-helper == "paru" ? Theme.pill-active-bg : (paru-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                 border-width: 1px;
-                                border-color: AppState.aur-helper == "paru" ? Theme.border-selected : Theme.border-subtle;
+                                border-color: AppState.aur-helper == "paru" || paru-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Use paru helper";
+                                accessible-action-default => {
+                                    AppState.aur-helper = "paru";
+                                    AppLogic.aur-helper-changed("paru");
+                                }
+                                forward-focus: paru-focus;
                                 animate background { duration: 150ms; }
+
+                                paru-focus := KeyFocus {
+                                    activate => {
+                                        AppState.aur-helper = "paru";
+                                        AppLogic.aur-helper-changed("paru");
+                                    }
+                                }
 
                                 paru-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1843,8 +2008,22 @@ component SettingsView inherits Rectangle {
                                 border-radius: 6px;
                                 background: AppState.aur-helper == "pikaur" ? Theme.pill-active-bg : (pikaur-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                 border-width: 1px;
-                                border-color: AppState.aur-helper == "pikaur" ? Theme.border-selected : Theme.border-subtle;
+                                border-color: AppState.aur-helper == "pikaur" || pikaur-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Use pikaur helper";
+                                accessible-action-default => {
+                                    AppState.aur-helper = "pikaur";
+                                    AppLogic.aur-helper-changed("pikaur");
+                                }
+                                forward-focus: pikaur-focus;
                                 animate background { duration: 150ms; }
+
+                                pikaur-focus := KeyFocus {
+                                    activate => {
+                                        AppState.aur-helper = "pikaur";
+                                        AppLogic.aur-helper-changed("pikaur");
+                                    }
+                                }
 
                                 pikaur-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1874,8 +2053,22 @@ component SettingsView inherits Rectangle {
                                 border-radius: 6px;
                                 background: AppState.aur-helper == "aura" ? Theme.pill-active-bg : (aura-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                 border-width: 1px;
-                                border-color: AppState.aur-helper == "aura" ? Theme.border-selected : Theme.border-subtle;
+                                border-color: AppState.aur-helper == "aura" || aura-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Use aura helper";
+                                accessible-action-default => {
+                                    AppState.aur-helper = "aura";
+                                    AppLogic.aur-helper-changed("aura");
+                                }
+                                forward-focus: aura-focus;
                                 animate background { duration: 150ms; }
+
+                                aura-focus := KeyFocus {
+                                    activate => {
+                                        AppState.aur-helper = "aura";
+                                        AppLogic.aur-helper-changed("aura");
+                                    }
+                                }
 
                                 aura-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -1905,8 +2098,22 @@ component SettingsView inherits Rectangle {
                                 border-radius: 6px;
                                 background: AppState.aur-helper == "pacman" ? Theme.pill-active-bg : (pacman-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                 border-width: 1px;
-                                border-color: AppState.aur-helper == "pacman" ? Theme.border-selected : Theme.border-subtle;
+                                border-color: AppState.aur-helper == "pacman" || pacman-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Use pacman helper";
+                                accessible-action-default => {
+                                    AppState.aur-helper = "pacman";
+                                    AppLogic.aur-helper-changed("pacman");
+                                }
+                                forward-focus: pacman-focus;
                                 animate background { duration: 150ms; }
+
+                                pacman-focus := KeyFocus {
+                                    activate => {
+                                        AppState.aur-helper = "pacman";
+                                        AppLogic.aur-helper-changed("pacman");
+                                    }
+                                }
 
                                 pacman-touch := TouchArea {
                                     mouse-cursor: pointer;
@@ -2049,8 +2256,22 @@ component SettingsView inherits Rectangle {
                                     border-radius: 6px;
                                     background: AppState.search-page-size == 25 ? Theme.pill-active-bg : (size25-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                     border-width: 1px;
-                                    border-color: AppState.search-page-size == 25 ? Theme.border-selected : Theme.border-subtle;
+                                    border-color: AppState.search-page-size == 25 || size25-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "25 results per page";
+                                    accessible-action-default => {
+                                        AppState.search-page-size = 25;
+                                        AppLogic.search-page-size-changed(25);
+                                    }
+                                    forward-focus: size25-focus;
                                     animate background { duration: 150ms; }
+
+                                    size25-focus := KeyFocus {
+                                        activate => {
+                                            AppState.search-page-size = 25;
+                                            AppLogic.search-page-size-changed(25);
+                                        }
+                                    }
 
                                     size25-touch := TouchArea {
                                         mouse-cursor: pointer;
@@ -2079,8 +2300,22 @@ component SettingsView inherits Rectangle {
                                     border-radius: 6px;
                                     background: AppState.search-page-size == 50 ? Theme.pill-active-bg : (size50-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                     border-width: 1px;
-                                    border-color: AppState.search-page-size == 50 ? Theme.border-selected : Theme.border-subtle;
+                                    border-color: AppState.search-page-size == 50 || size50-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "50 results per page";
+                                    accessible-action-default => {
+                                        AppState.search-page-size = 50;
+                                        AppLogic.search-page-size-changed(50);
+                                    }
+                                    forward-focus: size50-focus;
                                     animate background { duration: 150ms; }
+
+                                    size50-focus := KeyFocus {
+                                        activate => {
+                                            AppState.search-page-size = 50;
+                                            AppLogic.search-page-size-changed(50);
+                                        }
+                                    }
 
                                     size50-touch := TouchArea {
                                         mouse-cursor: pointer;
@@ -2109,8 +2344,22 @@ component SettingsView inherits Rectangle {
                                     border-radius: 6px;
                                     background: AppState.search-page-size == 100 ? Theme.pill-active-bg : (size100-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
                                     border-width: 1px;
-                                    border-color: AppState.search-page-size == 100 ? Theme.border-selected : Theme.border-subtle;
+                                    border-color: AppState.search-page-size == 100 || size100-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "100 results per page";
+                                    accessible-action-default => {
+                                        AppState.search-page-size = 100;
+                                        AppLogic.search-page-size-changed(100);
+                                    }
+                                    forward-focus: size100-focus;
                                     animate background { duration: 150ms; }
+
+                                    size100-focus := KeyFocus {
+                                        activate => {
+                                            AppState.search-page-size = 100;
+                                            AppLogic.search-page-size-changed(100);
+                                        }
+                                    }
 
                                     size100-touch := TouchArea {
                                         mouse-cursor: pointer;
@@ -2174,8 +2423,14 @@ component SettingsView inherits Rectangle {
                             border-radius: 6px;
                             background: clear-touch.has-hover ? Theme.warning : Theme.section-bg;
                             border-width: 1px;
-                            border-color: Theme.warning;
+                            border-color: clear-focus.has-focus ? Theme.border-selected : Theme.warning;
+                            accessible-role: button;
+                            accessible-label: "Clear cache";
+                            accessible-action-default => { AppLogic.clear-cache-requested(); }
+                            forward-focus: clear-focus;
                             animate background { duration: 150ms; }
+
+                            clear-focus := KeyFocus { activate => { AppLogic.clear-cache-requested(); } }
 
                             clear-touch := TouchArea {
                                 mouse-cursor: pointer;
@@ -2257,6 +2512,14 @@ component SettingsView inherits Rectangle {
                                 background: Theme.pill-bg;
                                 border-width: 1px;
                                 border-color: Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "View OpenAPI specification";
+                                accessible-action-default => { AppLogic.open-url("https://aur.archlinux.org/rpc/openapi.json"); }
+                                forward-focus: openapi-focus;
+
+                                openapi-focus := KeyFocus {
+                                    activate => { AppLogic.open-url("https://aur.archlinux.org/rpc/openapi.json"); }
+                                }
 
                                 TouchArea {
                                     mouse-cursor: pointer;
@@ -2350,6 +2613,14 @@ component SettingsView inherits Rectangle {
                                 background: Theme.pill-bg;
                                 border-width: 1px;
                                 border-color: Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Open Arch Linux website";
+                                accessible-action-default => { AppLogic.open-url("https://archlinux.org"); }
+                                forward-focus: arch-focus;
+
+                                arch-focus := KeyFocus {
+                                    activate => { AppLogic.open-url("https://archlinux.org"); }
+                                }
 
                                 TouchArea {
                                     mouse-cursor: pointer;
@@ -2377,6 +2648,14 @@ component SettingsView inherits Rectangle {
                                 background: Theme.pill-bg;
                                 border-width: 1px;
                                 border-color: Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "Open AUR website";
+                                accessible-action-default => { AppLogic.open-url("https://aur.archlinux.org"); }
+                                forward-focus: aur-focus;
+
+                                aur-focus := KeyFocus {
+                                    activate => { AppLogic.open-url("https://aur.archlinux.org"); }
+                                }
 
                                 TouchArea {
                                     mouse-cursor: pointer;
@@ -2461,6 +2740,21 @@ export component AppWindow inherits Window {
             return reject;
         }
 
+        // Drag region over the header (outside the layout so it cannot form a
+        // layout-info loop). Interactive header controls sit above it.
+        WindowMoveArea {
+            x: 14px;
+            y: 14px;
+            width: root.width - 28px;
+            height: 40px;
+
+            header-double-click := TouchArea {
+                width: 100%;
+                height: 100%;
+                double-clicked => { AppLogic.window-toggle-maximize(); }
+            }
+        }
+
         // Main Vertical Layout
         VerticalLayout {
             width: 100%;
@@ -2468,23 +2762,13 @@ export component AppWindow inherits Window {
             padding: 14px;
             spacing: 12px;
 
-            // Top Header Bar. The window is frameless, so drag the header to move
-            // the window and double-click it to toggle maximize.
-            Rectangle {
+            // Top Header Bar. The window is frameless, so the header is the drag
+            // and double-click maximize area (see WindowMoveArea above).
+            HorizontalLayout {
                 height: 40px;
                 vertical-stretch: 0;
-                background: transparent;
-
-                WindowMoveArea {
-                    header-double-click := TouchArea {
-                        double-clicked => { AppLogic.window-toggle-maximize(); }
-                    }
-
-                    HorizontalLayout {
-                        width: 100%;
-                        height: 100%;
-                        spacing: 16px;
-                        alignment: space-between;
+                spacing: 16px;
+                alignment: space-between;
 
                 // App Brand / Logo with AURbreak icon
                 HorizontalLayout {
@@ -2497,7 +2781,9 @@ export component AppWindow inherits Window {
                         height: 34px;
                     }
 
+                    // Hide the brand text on narrow windows so all actions fit at 800px.
                     VerticalLayout {
+                        visible: root.width >= 900px;
                         alignment: center;
                         spacing: 1px;
 
@@ -2572,8 +2858,22 @@ export component AppWindow inherits Window {
                         background: refresh-touch.has-hover ? Theme.card-bg-hover : Theme.card-bg;
                         border-radius: 6px;
                         border-width: 1px;
-                        border-color: Theme.border-default;
+                        border-color: refresh-focus.has-focus ? Theme.border-selected : Theme.border-default;
+                        accessible-role: button;
+                        accessible-label: "Refresh packages";
+                        accessible-enabled: !AppState.loading && !AppState.rate-limited;
+                        accessible-action-default => {
+                            if (!AppState.loading && !AppState.rate-limited) {
+                                AppLogic.refresh-requested();
+                            }
+                        }
+                        forward-focus: refresh-focus;
                         animate background { duration: 150ms; }
+
+                        refresh-focus := KeyFocus {
+                            enabled: !AppState.loading && !AppState.rate-limited;
+                            activate => { AppLogic.refresh-requested(); }
+                        }
 
                         refresh-touch := TouchArea {
                             mouse-cursor: (!AppState.loading && !AppState.rate-limited) ? pointer : default;
@@ -2612,8 +2912,16 @@ export component AppWindow inherits Window {
                             : (settings-touch.has-hover ? Theme.card-bg-hover : Theme.card-bg);
                         border-radius: 6px;
                         border-width: 1px;
-                        border-color: AppState.show-settings ? Theme.border-selected : Theme.border-default;
+                        border-color: AppState.show-settings || settings-focus.has-focus ? Theme.border-selected : Theme.border-default;
+                        accessible-role: button;
+                        accessible-label: "Open settings";
+                        accessible-action-default => { AppLogic.toggle-settings(); }
+                        forward-focus: settings-focus;
                         animate background { duration: 150ms; }
+
+                        settings-focus := KeyFocus {
+                            activate => { AppLogic.toggle-settings(); }
+                        }
 
                         settings-touch := TouchArea {
                             mouse-cursor: pointer;
@@ -2646,18 +2954,19 @@ export component AppWindow inherits Window {
                     // Window controls: minimize, maximize/restore, close
                     WindowButton {
                         icon: "—";
+                        label: "Minimize window";
                         clicked => { AppLogic.window-minimize(); }
                     }
                     WindowButton {
                         icon: root.maximized ? "❐" : "□";
+                        label: root.maximized ? "Restore window" : "Maximize window";
                         clicked => { AppLogic.window-toggle-maximize(); }
                     }
                     WindowButton {
                         icon: "✕";
+                        label: "Close window";
                         danger: true;
                         clicked => { AppLogic.window-close(); }
-                    }
-                }
                     }
                 }
             }
