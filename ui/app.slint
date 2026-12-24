@@ -111,7 +111,6 @@ export global AppState {
 
     // Settings state
     in-out property <bool> show-settings: false;
-    in-out property <int> theme-mode: 0; // 0 = System, 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light
     in-out property <string> aur-helper: "yay"; // yay, paru, pikaur, aura, pacman
     in-out property <int> default-search-by: 1; // index 0..7
     in-out property <int> search-page-size: 50; // 25, 50, 100
@@ -1644,9 +1643,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "💻";
                                 title: "System Default";
-                                active: AppState.theme-mode == 0;
+                                active: Theme.theme-mode == 0;
                                 clicked => {
-                                    AppState.theme-mode = 0;
                                     Theme.theme-mode = 0;
                                     AppLogic.theme-mode-changed(0);
                                 }
@@ -1655,9 +1653,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "🌙";
                                 title: "Dark Theme";
-                                active: AppState.theme-mode == 1;
+                                active: Theme.theme-mode == 1;
                                 clicked => {
-                                    AppState.theme-mode = 1;
                                     Theme.theme-mode = 1;
                                     AppLogic.theme-mode-changed(1);
                                 }
@@ -1666,9 +1663,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "☀️";
                                 title: "Light Theme";
-                                active: AppState.theme-mode == 2;
+                                active: Theme.theme-mode == 2;
                                 clicked => {
-                                    AppState.theme-mode = 2;
                                     Theme.theme-mode = 2;
                                     AppLogic.theme-mode-changed(2);
                                 }
@@ -1682,9 +1678,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "❄️";
                                 title: "Nord";
-                                active: AppState.theme-mode == 3;
+                                active: Theme.theme-mode == 3;
                                 clicked => {
-                                    AppState.theme-mode = 3;
                                     Theme.theme-mode = 3;
                                     AppLogic.theme-mode-changed(3);
                                 }
@@ -1693,9 +1688,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "🦇";
                                 title: "Dracula";
-                                active: AppState.theme-mode == 4;
+                                active: Theme.theme-mode == 4;
                                 clicked => {
-                                    AppState.theme-mode = 4;
                                     Theme.theme-mode = 4;
                                     AppLogic.theme-mode-changed(4);
                                 }
@@ -1704,9 +1698,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "🐱";
                                 title: "Catppuccin";
-                                active: AppState.theme-mode == 5;
+                                active: Theme.theme-mode == 5;
                                 clicked => {
-                                    AppState.theme-mode = 5;
                                     Theme.theme-mode = 5;
                                     AppLogic.theme-mode-changed(5);
                                 }
@@ -1715,9 +1708,8 @@ component SettingsView inherits Rectangle {
                             ThemeButton {
                                 icon: "🌅";
                                 title: "Solarized Light";
-                                active: AppState.theme-mode == 6;
+                                active: Theme.theme-mode == 6;
                                 clicked => {
-                                    AppState.theme-mode = 6;
                                     Theme.theme-mode = 6;
                                     AppLogic.theme-mode-changed(6);
                                 }

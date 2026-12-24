@@ -295,7 +295,7 @@ fn main() {
         state_settings.set_aur_helper("yay".into());
         state_settings.set_default_search_by(1);
         state_settings.set_search_page_size(50);
-        state_settings.set_theme_mode(0);
+        ui_settings.global::<Theme>().set_theme_mode(0);
         if let Err(e) = save_snapshot(&ui_settings, &format!("{out_dir}/aur-view-settings.png")) {
             eprintln!("Failed to save settings snapshot: {e}");
         }
@@ -310,7 +310,7 @@ fn main() {
         state_settings_dark.set_aur_helper("yay".into());
         state_settings_dark.set_default_search_by(1);
         state_settings_dark.set_search_page_size(50);
-        state_settings_dark.set_theme_mode(1);
+        ui_settings_dark.global::<Theme>().set_theme_mode(1);
         if let Err(e) = save_snapshot(
             &ui_settings_dark,
             &format!("{out_dir}/aur-view-settings-dark.png"),
@@ -337,7 +337,6 @@ fn main() {
         let (cache_path, cache_size) = storage::cache_stats();
         state.set_cache_path(cache_path.into());
         state.set_cache_size_str(cache_size.into());
-        state.set_theme_mode(config.theme_mode);
         state.set_aur_helper(config.aur_helper.into());
         state.set_default_search_by(config.default_search_by);
         state.set_search_by(config.default_search_by);
