@@ -61,6 +61,8 @@ export global AppState {
     in-out property <int> displayed-items-count: 0;
     // Drives a fade-in when the active tab changes (0.0 → 1.0).
     in-out property <float> tab-opacity: 1.0;
+    // Vertical scroll offset of the package list (reset on tab change).
+    in-out property <length> list-scroll-y: 0px;
 
     // Search tab state
     in-out property <string> search-query: "";
@@ -2595,6 +2597,7 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 1;
                     vertical-stretch: 1;
                     horizontal-scrollbar-policy: always-off;
+                    content-y <=> AppState.list-scroll-y;
 
                     VerticalLayout {
                         padding-right: 8px;

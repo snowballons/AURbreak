@@ -432,6 +432,8 @@ fn main() {
             state.set_show_settings(false);
             state.set_active_tab(new_tab);
             state.set_search_filter("".into());
+            // Start the new tab at the top instead of keeping the old scroll offset.
+            state.set_list_scroll_y(0.0);
             // Trigger fade-in: drop opacity to 0 then immediately restore to 1
             // so the animate declaration plays the transition.
             state.set_tab_opacity(0.0);
