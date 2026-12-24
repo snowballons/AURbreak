@@ -171,6 +171,8 @@ const RSS_MAX_AGE_SECS: i64 = 5 * 60;
 struct Shared {
     ui: slint::Weak<AppWindow>,
     tabs: Mutex<[TabData; 3]>,
+    /// Saved ScrollView offset for each tab (0 = Last Modified, 1 = Newest, 2 = Search).
+    scroll_y: Mutex<[f32; 3]>,
     search_seq: AtomicU64,
     suggest_seq: AtomicU64,
     detail_seq: AtomicU64,
@@ -716,6 +718,7 @@ fn main() {
     let shared = Arc::new(Shared {
         ui: ui.as_weak(),
         tabs: Mutex::new(std::array::from_fn(|_| TabData::default())),
+        scroll_y: Mutex::new([0.0; 3]),
         // Monotonic ids invalidate late replies from older requests.
         search_seq: AtomicU64::new(0),
         suggest_seq: AtomicU64::new(0),
@@ -865,11 +868,13 @@ fn main() {
     ui.global::<AppLogic>().on_tab_changed(move |new_tab| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
+            // Remember where the old tab was scrolled before switching.
+            let old_tab = state.get_active_tab().clamp(0, 2) as usize;
+            let saved_scroll = state.get_list_scroll_y();
+            shared_tab.scroll_y.lock().unwrap()[old_tab] = saved_scroll;
             state.set_show_settings(false);
             state.set_active_tab(new_tab);
             state.set_search_filter("".into());
-            // Start the new tab at the top instead of keeping the old scroll offset.
-            state.set_list_scroll_y(0.0);
             // Fade in: drop opacity to 0; a Slint timer restores it next frame
             // so the animate declaration plays the transition.
             state.set_tab_opacity(0.0);
@@ -912,6 +917,10 @@ fn main() {
                     }
                 }
             }
+            // Restore the new tab's saved scroll position after its list is shown.
+            let new_idx = new_tab.clamp(0, 2) as usize;
+            let restore = shared_tab.scroll_y.lock().unwrap()[new_idx];
+            state.set_list_scroll_y(restore);
         }
     });
 
