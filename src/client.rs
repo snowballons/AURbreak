@@ -502,9 +502,20 @@ pub fn suggest_pkgbases(prefix: &str) -> Result<Vec<String>, FetchError> {
 
 pub fn parse_rss(xml: &str) -> Result<Vec<RssPackage>, FetchError> {
     let mut items = Vec::with_capacity(100);
+    let mut pos = 0;
 
-    for block in xml.split("<item>").skip(1) {
-        let block = block.split("</item>").next().unwrap_or("");
+    while let Some((content_start, self_closing)) = find_tag_open(&xml[pos..], "item") {
+        let abs = pos + content_start;
+        if self_closing {
+            pos = abs;
+            continue;
+        }
+        let Some((end, after_close)) = find_close_tag(&xml[abs..], "item") else {
+            break;
+        };
+        let block = &xml[abs..abs + end];
+        pos = abs + after_close;
+
         let title = extract_tag(block, "title").unwrap_or_default();
         let link = extract_tag(block, "link").unwrap_or_default();
         let description = extract_tag(block, "description").unwrap_or_default();
@@ -523,16 +534,129 @@ pub fn parse_rss(xml: &str) -> Result<Vec<RssPackage>, FetchError> {
     Ok(items)
 }
 
-fn extract_tag(xml_block: &str, tag: &str) -> Option<String> {
-    let start_tag = format!("<{tag}>");
-    let end_tag = format!("</{tag}>");
-    let start = xml_block.find(&start_tag)? + start_tag.len();
-    let end = xml_block.find(&end_tag)?;
-    if start <= end {
-        Some(xml_block[start..end].trim().to_string())
-    } else {
-        None
+/// Find an opening tag. Returns the byte offset just after its `>` and whether
+/// the tag is self-closing. Attributes on the tag are allowed.
+fn find_tag_open(s: &str, tag: &str) -> Option<(usize, bool)> {
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while let Some(rel) = s[i..].find('<') {
+        let start = i + rel;
+        let after = &s[start + 1..];
+        if let Some(rest) = after.strip_prefix(tag) {
+            let boundary = rest.as_bytes().first().copied();
+            if boundary.is_none_or(|b| b == b'>' || b.is_ascii_whitespace() || b == b'/') {
+                let mut quote: Option<u8> = None;
+                let mut j = start + 1 + tag.len();
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if let Some(q) = quote {
+                        if b == q {
+                            quote = None;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        quote = Some(b);
+                    } else if b == b'>' {
+                        let self_closing = bytes[j - 1] == b'/';
+                        return Some((j + 1, self_closing));
+                    }
+                    j += 1;
+                }
+                return None;
+            }
+        }
+        i = start + 1;
     }
+    None
+}
+
+/// Find a closing tag. Returns the byte offset where the content ends and the
+/// byte offset just after the closing `>`.
+fn find_close_tag(s: &str, tag: &str) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while let Some(rel) = s[i..].find("</") {
+        let start = i + rel;
+        let after = &s[start + 2..];
+        if let Some(rest) = after.strip_prefix(tag) {
+            let boundary = rest.as_bytes().first().copied();
+            if boundary.is_none_or(|b| b == b'>' || b.is_ascii_whitespace())
+                && let Some(gt) = rest.find('>')
+            {
+                return Some((start, start + 2 + tag.len() + gt + 1));
+            }
+        }
+        i = start + 2;
+    }
+    None
+}
+
+fn extract_tag(xml_block: &str, tag: &str) -> Option<String> {
+    let (content_start, self_closing) = find_tag_open(xml_block, tag)?;
+    if self_closing {
+        return None;
+    }
+    let rest = &xml_block[content_start..];
+    let (end, _) = find_close_tag(rest, tag)?;
+    Some(decode_xml_text(&rest[..end]))
+}
+
+/// Decode XML text: unwrap CDATA sections and decode named and numeric entities.
+fn decode_xml_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("<![CDATA[") {
+        out.push_str(&decode_entities(&rest[..start]));
+        let after = &rest[start + 9..];
+        if let Some(end) = after.find("]]>") {
+            out.push_str(&after[..end]);
+            rest = &after[end + 3..];
+        } else {
+            out.push_str(after);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(&decode_entities(rest));
+    out.trim().to_string()
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(idx) = rest.find('&') {
+        out.push_str(&rest[..idx]);
+        let after = &rest[idx + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push('&');
+            rest = after;
+            continue;
+        };
+        let entity = &after[..semi];
+        let decoded: Option<char> = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(c) = decoded {
+            out.push(c);
+            rest = &after[semi + 1..];
+        } else {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -560,6 +684,34 @@ mod tests {
             "http://aur.archlinux.org/packages/aerial-lock-git"
         );
         assert_eq!(items[0].description, "Wayland session locker");
+    }
+
+    #[test]
+    fn test_parse_rss_entities_cdata_and_attributes() {
+        let sample = r#"
+            <rss><channel>
+            <item rdf:about="x">
+                <title><![CDATA[foo & bar]]></title>
+                <link>https://aur.archlinux.org/packages/foo?a=1&amp;b=2</link>
+                <description lang="en">Tom &amp; Jerry &#39;quoted&#x27; &lt;tag&gt;</description>
+                <pubDate>Tue, 03 Nov 2026 03:15:41 +0000</pubDate>
+            </item>
+            <item>
+                <title>plain</title>
+                <description></description>
+            </item>
+            </channel></rss>
+        "#;
+        let items = parse_rss(sample).expect("rss parse failed");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].name, "foo & bar");
+        assert_eq!(
+            items[0].link,
+            "https://aur.archlinux.org/packages/foo?a=1&b=2"
+        );
+        assert_eq!(items[0].description, "Tom & Jerry 'quoted' <tag>");
+        assert_eq!(items[1].name, "plain");
+        assert_eq!(items[1].description, "");
     }
 
     #[test]
