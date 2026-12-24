@@ -10,6 +10,104 @@ export struct PackageItem {
     updated: string,
 }
 
+// One complete set of color tokens for a theme.
+struct ThemePalette {
+    window-bg: color,
+    header-bg: color,
+    card-bg: color,
+    card-bg-hover: color,
+    card-bg-selected: color,
+    pill-bg: color,
+    pill-active-bg: color,
+    code-bg: color,
+    section-bg: color,
+    border-subtle: color,
+    border-default: color,
+    border-hover: color,
+    border-selected: color,
+    text-primary: color,
+    text-secondary: color,
+    text-muted: color,
+    text-accent: color,
+    text-date: color,
+    warning-bg: color,
+    badge-vote-bg: color,
+    badge-pop-bg: color,
+}
+
+// Palette table indexed by palette id.
+// 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light.
+// Adding a theme means adding one branch here, not editing every token.
+global PaletteTable {
+    public pure function palette-for(id: int) -> ThemePalette {
+    if (id == 1) {
+        return {
+            window-bg: #0b0f19, header-bg: #111827, card-bg: #131d2e,
+            card-bg-hover: #1a273e, card-bg-selected: #1e2e4f, pill-bg: #1e293b,
+            pill-active-bg: #0284c7, code-bg: #070b12, section-bg: #0e1626,
+            border-subtle: #1e293b, border-default: #25334c, border-hover: #3b4d71,
+            border-selected: #38bdf8, text-primary: #f8fafc, text-secondary: #94a3b8,
+            text-muted: #64748b, text-accent: #38bdf8, text-date: #c084fc,
+            warning-bg: #2d121c, badge-vote-bg: #06281e, badge-pop-bg: #2a1b08,
+        };
+    }
+    if (id == 2) {
+        return {
+            window-bg: #f8fafc, header-bg: #ffffff, card-bg: #ffffff,
+            card-bg-hover: #f1f5f9, card-bg-selected: #e0f2fe, pill-bg: #f1f5f9,
+            pill-active-bg: #0284c7, code-bg: #f1f5f9, section-bg: #f8fafc,
+            border-subtle: #e2e8f0, border-default: #cbd5e1, border-hover: #94a3b8,
+            border-selected: #0284c7, text-primary: #0f172a, text-secondary: #475569,
+            text-muted: #64748b, text-accent: #0284c7, text-date: #7e22ce,
+            warning-bg: #ffe4e6, badge-vote-bg: #ecfdf5, badge-pop-bg: #fffbeb,
+        };
+    }
+    if (id == 3) {
+        return {
+            window-bg: #2e3440, header-bg: #3b4252, card-bg: #3b4252,
+            card-bg-hover: #434c5e, card-bg-selected: #4c566a, pill-bg: #434c5e,
+            pill-active-bg: #5e81ac, code-bg: #272c36, section-bg: #333a46,
+            border-subtle: #434c5e, border-default: #4c566a, border-hover: #616e88,
+            border-selected: #88c0d0, text-primary: #eceff4, text-secondary: #d8dee9,
+            text-muted: #7b88a1, text-accent: #88c0d0, text-date: #b48ead,
+            warning-bg: #46222c, badge-vote-bg: #2d4a3e, badge-pop-bg: #4a3a24,
+        };
+    }
+    if (id == 4) {
+        return {
+            window-bg: #1e1f29, header-bg: #21222c, card-bg: #282a36,
+            card-bg-hover: #343746, card-bg-selected: #44475a, pill-bg: #343746,
+            pill-active-bg: #7c5cc4, code-bg: #191a21, section-bg: #232530,
+            border-subtle: #343746, border-default: #44475a, border-hover: #6272a4,
+            border-selected: #bd93f9, text-primary: #f8f8f2, text-secondary: #bfc1d4,
+            text-muted: #7f83a3, text-accent: #bd93f9, text-date: #ff79c6,
+            warning-bg: #4a1f2d, badge-vote-bg: #1f4038, badge-pop-bg: #4a3a1f,
+        };
+    }
+    if (id == 5) {
+        return {
+            window-bg: #1e1e2e, header-bg: #181825, card-bg: #313244,
+            card-bg-hover: #3b3d52, card-bg-selected: #45475a, pill-bg: #313244,
+            pill-active-bg: #4f6fb0, code-bg: #11111b, section-bg: #24273a,
+            border-subtle: #313244, border-default: #45475a, border-hover: #585b70,
+            border-selected: #89b4fa, text-primary: #cdd6f4, text-secondary: #a6adc8,
+            text-muted: #7f849c, text-accent: #89b4fa, text-date: #cba6f7,
+            warning-bg: #3e1f2c, badge-vote-bg: #1f3a33, badge-pop-bg: #453620,
+        };
+    }
+    // 6 = Solarized Light, also the fallback for any unknown id.
+    return {
+        window-bg: #eee8d5, header-bg: #fdf6e3, card-bg: #fdf6e3,
+        card-bg-hover: #f5efdc, card-bg-selected: #e4ddc8, pill-bg: #e6dfcb,
+        pill-active-bg: #268bd2, code-bg: #e6dfcb, section-bg: #f5efdc,
+        border-subtle: #e0d9c6, border-default: #d3cbb8, border-hover: #b8ae96,
+        border-selected: #268bd2, text-primary: #073642, text-secondary: #586e75,
+        text-muted: #657b83, text-accent: #268bd2, text-date: #6c71c4,
+        warning-bg: #f6dcd9, badge-vote-bg: #dcefe6, badge-pop-bg: #f7ead0,
+    };
+    }
+}
+
 // Global Theme: semantic tokens for dark, light and extra palettes
 export global Theme {
     in-out property <bool> force-dark: false;
@@ -18,38 +116,39 @@ export global Theme {
     // Resolved palette id: System resolves to Dark (1) or Light (2).
     out property <int> palette-id: theme-mode == 0 ? (force-dark || Palette.color-scheme == ColorScheme.dark ? 1 : 2) : theme-mode;
     out property <bool> dark: palette-id == 1 || palette-id == 3 || palette-id == 4 || palette-id == 5;
+    private property <ThemePalette> palette: PaletteTable.palette-for(palette-id);
 
     // Backgrounds
-    out property <color> window-bg: palette-id == 1 ? #0b0f19 : palette-id == 2 ? #f8fafc : palette-id == 3 ? #2e3440 : palette-id == 4 ? #1e1f29 : palette-id == 5 ? #1e1e2e : #eee8d5;
-    out property <color> header-bg: palette-id == 1 ? #111827 : palette-id == 2 ? #ffffff : palette-id == 3 ? #3b4252 : palette-id == 4 ? #21222c : palette-id == 5 ? #181825 : #fdf6e3;
-    out property <color> card-bg: palette-id == 1 ? #131d2e : palette-id == 2 ? #ffffff : palette-id == 3 ? #3b4252 : palette-id == 4 ? #282a36 : palette-id == 5 ? #313244 : #fdf6e3;
-    out property <color> card-bg-hover: palette-id == 1 ? #1a273e : palette-id == 2 ? #f1f5f9 : palette-id == 3 ? #434c5e : palette-id == 4 ? #343746 : palette-id == 5 ? #3b3d52 : #f5efdc;
-    out property <color> card-bg-selected: palette-id == 1 ? #1e2e4f : palette-id == 2 ? #e0f2fe : palette-id == 3 ? #4c566a : palette-id == 4 ? #44475a : palette-id == 5 ? #45475a : #e4ddc8;
-    out property <color> pill-bg: palette-id == 1 ? #1e293b : palette-id == 2 ? #f1f5f9 : palette-id == 3 ? #434c5e : palette-id == 4 ? #343746 : palette-id == 5 ? #313244 : #e6dfcb;
-    out property <color> pill-active-bg: palette-id == 1 ? #0284c7 : palette-id == 2 ? #0284c7 : palette-id == 3 ? #5e81ac : palette-id == 4 ? #7c5cc4 : palette-id == 5 ? #4f6fb0 : #268bd2;
-    out property <color> code-bg: palette-id == 1 ? #070b12 : palette-id == 2 ? #f1f5f9 : palette-id == 3 ? #272c36 : palette-id == 4 ? #191a21 : palette-id == 5 ? #11111b : #e6dfcb;
-    out property <color> section-bg: palette-id == 1 ? #0e1626 : palette-id == 2 ? #f8fafc : palette-id == 3 ? #333a46 : palette-id == 4 ? #232530 : palette-id == 5 ? #24273a : #f5efdc;
+    out property <color> window-bg: palette.window-bg;
+    out property <color> header-bg: palette.header-bg;
+    out property <color> card-bg: palette.card-bg;
+    out property <color> card-bg-hover: palette.card-bg-hover;
+    out property <color> card-bg-selected: palette.card-bg-selected;
+    out property <color> pill-bg: palette.pill-bg;
+    out property <color> pill-active-bg: palette.pill-active-bg;
+    out property <color> code-bg: palette.code-bg;
+    out property <color> section-bg: palette.section-bg;
 
     // Borders
-    out property <color> border-subtle: palette-id == 1 ? #1e293b : palette-id == 2 ? #e2e8f0 : palette-id == 3 ? #434c5e : palette-id == 4 ? #343746 : palette-id == 5 ? #313244 : #e0d9c6;
-    out property <color> border-default: palette-id == 1 ? #25334c : palette-id == 2 ? #cbd5e1 : palette-id == 3 ? #4c566a : palette-id == 4 ? #44475a : palette-id == 5 ? #45475a : #d3cbb8;
-    out property <color> border-hover: palette-id == 1 ? #3b4d71 : palette-id == 2 ? #94a3b8 : palette-id == 3 ? #616e88 : palette-id == 4 ? #6272a4 : palette-id == 5 ? #585b70 : #b8ae96;
-    out property <color> border-selected: palette-id == 1 ? #38bdf8 : palette-id == 2 ? #0284c7 : palette-id == 3 ? #88c0d0 : palette-id == 4 ? #bd93f9 : palette-id == 5 ? #89b4fa : #268bd2;
+    out property <color> border-subtle: palette.border-subtle;
+    out property <color> border-default: palette.border-default;
+    out property <color> border-hover: palette.border-hover;
+    out property <color> border-selected: palette.border-selected;
 
     // Typography
-    out property <color> text-primary: palette-id == 1 ? #f8fafc : palette-id == 2 ? #0f172a : palette-id == 3 ? #eceff4 : palette-id == 4 ? #f8f8f2 : palette-id == 5 ? #cdd6f4 : #073642;
-    out property <color> text-secondary: palette-id == 1 ? #94a3b8 : palette-id == 2 ? #475569 : palette-id == 3 ? #d8dee9 : palette-id == 4 ? #bfc1d4 : palette-id == 5 ? #a6adc8 : #586e75;
-    out property <color> text-muted: palette-id == 1 ? #64748b : palette-id == 2 ? #64748b : palette-id == 3 ? #7b88a1 : palette-id == 4 ? #7f83a3 : palette-id == 5 ? #7f849c : #657b83;
-    out property <color> text-accent: palette-id == 1 ? #38bdf8 : palette-id == 2 ? #0284c7 : palette-id == 3 ? #88c0d0 : palette-id == 4 ? #bd93f9 : palette-id == 5 ? #89b4fa : #268bd2;
-    out property <color> text-date: palette-id == 1 ? #c084fc : palette-id == 2 ? #7e22ce : palette-id == 3 ? #b48ead : palette-id == 4 ? #ff79c6 : palette-id == 5 ? #cba6f7 : #6c71c4;
+    out property <color> text-primary: palette.text-primary;
+    out property <color> text-secondary: palette.text-secondary;
+    out property <color> text-muted: palette.text-muted;
+    out property <color> text-accent: palette.text-accent;
+    out property <color> text-date: palette.text-date;
 
     // Accents & Badges
     out property <color> vote-color: #10b981;
     out property <color> pop-color: #f59e0b;
     out property <color> warning: #f43f5e;
-    out property <color> warning-bg: palette-id == 1 ? #2d121c : palette-id == 2 ? #ffe4e6 : palette-id == 3 ? #46222c : palette-id == 4 ? #4a1f2d : palette-id == 5 ? #3e1f2c : #f6dcd9;
-    out property <color> badge-vote-bg: palette-id == 1 ? #06281e : palette-id == 2 ? #ecfdf5 : palette-id == 3 ? #2d4a3e : palette-id == 4 ? #1f4038 : palette-id == 5 ? #1f3a33 : #dcefe6;
-    out property <color> badge-pop-bg: palette-id == 1 ? #2a1b08 : palette-id == 2 ? #fffbeb : palette-id == 3 ? #4a3a24 : palette-id == 4 ? #4a3a1f : palette-id == 5 ? #453620 : #f7ead0;
+    out property <color> warning-bg: palette.warning-bg;
+    out property <color> badge-vote-bg: palette.badge-vote-bg;
+    out property <color> badge-pop-bg: palette.badge-pop-bg;
 }
 
 // Global state pushed from Rust
