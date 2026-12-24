@@ -131,10 +131,21 @@ impl WorkerPool {
     }
 }
 
+/// Cached package list and fetch time for one tab.
+#[derive(Default)]
+struct TabData {
+    packages: Vec<AurPackage>,
+    fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// How long each feed stays fresh before the next tab visit refetches it.
+const LAST_UPDATED_MAX_AGE_SECS: i64 = 6 * 60 * 60;
+const RSS_MAX_AGE_SECS: i64 = 5 * 60;
+
 /// State shared between the UI thread and background worker threads.
 struct Shared {
     ui: slint::Weak<AppWindow>,
-    current_pkgs: Mutex<Vec<AurPackage>>,
+    tabs: Mutex<[TabData; 3]>,
     search_seq: AtomicU64,
     suggest_seq: AtomicU64,
     detail_seq: AtomicU64,
@@ -194,23 +205,29 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
         BackgroundMsg::LastUpdatedFetched(res) => {
             state.set_last_updated_loading(false);
 
-            // Apply the result only on the tab that requested it.
-            if state.get_active_tab() == 0 {
-                match res {
-                    Ok(pkgs) => {
-                        let count = pkgs.len();
-                        let filter = state.get_search_filter().to_string();
-                        {
-                            let mut cur = shared.current_pkgs.lock().unwrap();
-                            *cur = pkgs;
-                            apply_filter(app, &cur, &filter);
+            // Store the result in tab 0 and show it only when that tab is active.
+            match res {
+                Ok(pkgs) => {
+                    let count = pkgs.len();
+                    let filter = state.get_search_filter().to_string();
+                    let active = state.get_active_tab();
+                    {
+                        let mut tabs = shared.tabs.lock().unwrap();
+                        tabs[0].packages = pkgs;
+                        tabs[0].fetched_at = Some(chrono::Utc::now());
+                        if active == 0 {
+                            apply_filter(app, &tabs[0].packages, &filter);
                         }
+                    }
+                    if active == 0 {
                         state.set_last_fetched_str("just now".into());
                         state.set_status_text(
                             format!("Fetched {} packages successfully.", count).into(),
                         );
                     }
-                    Err(err) => {
+                }
+                Err(err) => {
+                    if state.get_active_tab() == 0 {
                         state.set_status_text(format!("Fetch failed: {}", err).into());
                     }
                 }
@@ -219,35 +236,42 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
         BackgroundMsg::RssFetched(res) => {
             state.set_rss_loading(false);
 
-            if state.get_active_tab() == 1 {
-                match res {
-                    Ok(rss_pkgs) => {
-                        let aur_pkgs: Vec<AurPackage> = rss_pkgs
-                            .into_iter()
-                            .map(|r| AurPackage {
-                                name: r.name,
-                                version: "new".to_string(),
-                                votes: 0,
-                                popularity: 0.0,
-                                description: r.description,
-                                maintainer: "".to_string(),
-                                updated_str: r.pub_date,
-                                updated_utc: None,
-                            })
-                            .collect();
+            match res {
+                Ok(rss_pkgs) => {
+                    let aur_pkgs: Vec<AurPackage> = rss_pkgs
+                        .into_iter()
+                        .map(|r| AurPackage {
+                            name: r.name,
+                            version: "new".to_string(),
+                            votes: 0,
+                            popularity: 0.0,
+                            description: r.description,
+                            maintainer: "".to_string(),
+                            updated_str: r.pub_date,
+                            updated_utc: None,
+                        })
+                        .collect();
 
-                        let filter = state.get_search_filter().to_string();
-                        {
-                            let mut cur = shared.current_pkgs.lock().unwrap();
-                            *cur = aur_pkgs.clone();
-                            apply_filter(app, &cur, &filter);
+                    let count = aur_pkgs.len();
+                    let filter = state.get_search_filter().to_string();
+                    let active = state.get_active_tab();
+                    {
+                        let mut tabs = shared.tabs.lock().unwrap();
+                        tabs[1].packages = aur_pkgs;
+                        tabs[1].fetched_at = Some(chrono::Utc::now());
+                        if active == 1 {
+                            apply_filter(app, &tabs[1].packages, &filter);
                         }
+                    }
+                    if active == 1 {
                         state.set_last_fetched_str("just now".into());
                         state.set_status_text(
-                            format!("Fetched {} RSS submission items.", aur_pkgs.len()).into(),
+                            format!("Fetched {} RSS submission items.", count).into(),
                         );
                     }
-                    Err(err) => {
+                }
+                Err(err) => {
+                    if state.get_active_tab() == 1 {
                         state.set_status_text(format!("RSS fetch failed: {}", err).into());
                     }
                 }
@@ -259,9 +283,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
             }
             state.set_search_loading(false);
 
-            if state.get_active_tab() != 2 {
-                return;
-            }
+            let active = state.get_active_tab() == 2;
             match res {
                 Ok(search_result) => {
                     let aur_pkgs: Vec<AurPackage> = search_result
@@ -295,17 +317,24 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                         ((actual_count as f64) / (page_size as f64)).ceil().max(1.0) as i32,
                     );
                     {
-                        let mut cur = shared.current_pkgs.lock().unwrap();
-                        *cur = aur_pkgs;
-                        // Show only the first page of results.
-                        apply_search_page(app, &cur);
+                        let mut tabs = shared.tabs.lock().unwrap();
+                        tabs[2].packages = aur_pkgs;
+                        tabs[2].fetched_at = Some(chrono::Utc::now());
+                        if active {
+                            // Show only the first page of results.
+                            apply_search_page(app, &tabs[2].packages);
+                        }
                     }
 
-                    state.set_last_fetched_str("just now".into());
-                    state.set_status_text(format!("Found {} packages.", actual_count).into());
+                    if active {
+                        state.set_last_fetched_str("just now".into());
+                        state.set_status_text(format!("Found {} packages.", actual_count).into());
+                    }
                 }
                 Err(err) => {
-                    state.set_status_text(format!("Search failed: {}", err).into());
+                    if active {
+                        state.set_status_text(format!("Search failed: {}", err).into());
+                    }
                     state.set_search_error(err.into());
                 }
             }
@@ -661,7 +690,7 @@ fn main() {
     let rx: MsgRx = Arc::new(Mutex::new(rx));
     let shared = Arc::new(Shared {
         ui: ui.as_weak(),
-        current_pkgs: Mutex::new(Vec::new()),
+        tabs: Mutex::new(std::array::from_fn(|_| TabData::default())),
         // Monotonic ids invalidate late replies from older requests.
         search_seq: AtomicU64::new(0),
         suggest_seq: AtomicU64::new(0),
@@ -701,7 +730,11 @@ fn main() {
             let age = chrono::Utc::now().signed_duration_since(loaded.fetched_at);
             let state = ui.global::<AppState>();
             state.set_last_fetched_str(format!("cached {} ago", format_duration(age)).into());
-            *shared.current_pkgs.lock().unwrap() = loaded.packages.clone();
+            {
+                let mut tabs = shared.tabs.lock().unwrap();
+                tabs[0].packages = loaded.packages.clone();
+                tabs[0].fetched_at = Some(loaded.fetched_at);
+            }
             apply_filter(&ui, &loaded.packages, "");
             Some((loaded.packages, age))
         }
@@ -728,8 +761,9 @@ fn main() {
     let shared_filter = Arc::clone(&shared);
     ui.global::<AppLogic>().on_filter_changed(move |filter| {
         if let Some(app) = ui_weak.upgrade() {
-            let pkgs = shared_filter.current_pkgs.lock().unwrap();
-            apply_filter(&app, pkgs.as_slice(), &filter);
+            let tab = app.global::<AppState>().get_active_tab().clamp(0, 2) as usize;
+            let tabs = shared_filter.tabs.lock().unwrap();
+            apply_filter(&app, &tabs[tab].packages, &filter);
         }
     });
 
@@ -786,22 +820,44 @@ fn main() {
             // so the animate declaration plays the transition.
             state.set_tab_opacity(0.0);
             state.set_tab_opacity(1.0);
-            if new_tab == 0 {
-                // Guard: skip if a fetch is already in flight to avoid stacking threads.
-                if !state.get_last_updated_loading() {
-                    trigger_last_updated_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
+            if new_tab == 2 {
+                // Show the last search results again instead of clearing them.
+                let empty = {
+                    let tabs = shared_tab.tabs.lock().unwrap();
+                    apply_search_page(&app, &tabs[2].packages);
+                    tabs[2].packages.is_empty()
+                };
+                if empty {
+                    state.set_status_text("Enter a search query above to search AUR".into());
                 }
-            } else if new_tab == 1 {
-                if !state.get_rss_loading() {
-                    trigger_rss_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
+            } else {
+                // Restore this tab's own list without a network call.
+                let stale = {
+                    let tabs = shared_tab.tabs.lock().unwrap();
+                    let tab = &tabs[new_tab as usize];
+                    apply_filter(&app, &tab.packages, "");
+                    match tab.fetched_at {
+                        None => true,
+                        Some(fetched) => {
+                            let max_age = if new_tab == 0 {
+                                LAST_UPDATED_MAX_AGE_SECS
+                            } else {
+                                RSS_MAX_AGE_SECS
+                            };
+                            chrono::Utc::now().signed_duration_since(fetched)
+                                > chrono::Duration::seconds(max_age)
+                        }
+                    }
+                };
+                if stale {
+                    if new_tab == 0 {
+                        if !state.get_last_updated_loading() {
+                            trigger_last_updated_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
+                        }
+                    } else if !state.get_rss_loading() {
+                        trigger_rss_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
+                    }
                 }
-            } else if new_tab == 2 {
-                // Search tab - don't auto-fetch, wait for user query
-                shared_tab.current_pkgs.lock().unwrap().clear();
-                state.set_packages(slint::ModelRc::new(VecModel::default()));
-                state.set_total_items_count(0);
-                state.set_displayed_items_count(0);
-                state.set_status_text("Enter a search query above to search AUR".into());
             }
         }
     });
@@ -906,8 +962,8 @@ fn main() {
                         ((count as f64) / (size as f64)).ceil().max(1.0) as i32
                     );
                     // Re-slice the existing results for the new page size.
-                    let pkgs = shared_pgsize.current_pkgs.lock().unwrap();
-                    apply_search_page(&app, pkgs.as_slice());
+                    let tabs = shared_pgsize.tabs.lock().unwrap();
+                    apply_search_page(&app, &tabs[2].packages);
                 }
                 let mut cfg = storage::load_config();
                 cfg.search_page_size = size;
@@ -1028,8 +1084,8 @@ fn main() {
                 return;
             }
             state.set_search_page(page);
-            let pkgs = shared_page.current_pkgs.lock().unwrap();
-            apply_search_page(&app, pkgs.as_slice());
+            let tabs = shared_page.tabs.lock().unwrap();
+            apply_search_page(&app, &tabs[2].packages);
         }
     });
 
