@@ -50,7 +50,7 @@ See [CHANGELOG.md](CHANGELOG.md) for the release notes.
   - Flagged out-of-date alert banner.
   - Direct `AUR ↗` button opening the official package page.
 - ** Quick Terminal Helper Integration**:
-  - One-click copyable terminal command for your preferred AUR helper (`yay -S <pkg>`, `paru -S <pkg>`, `pikaur -S <pkg>`, `aura -S <pkg>`, or `pacman -S <pkg>`).
+  - Copy button for the install command (`yay -S <pkg>`, `paru -S <pkg>`, `pikaur -S <pkg>`, `aura -S <pkg>`, or `pacman -S <pkg>`). Paste it into a terminal to install the package.
 - **💾 Offline-First Architecture**:
   - Instant startup with persistent local caching under XDG data directory (`~/.local/share/aurbreak/cache.json`).
   - Automatic cache backup (`cache.json.bak`) with corruption self-healing.

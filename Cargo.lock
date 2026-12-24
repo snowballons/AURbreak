@@ -443,6 +443,7 @@ dependencies = [
 name = "aurbreak"
 version = "0.1.5"
 dependencies = [
+ "arboard",
  "chrono",
  "directories",
  "open",

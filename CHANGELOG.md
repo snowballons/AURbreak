@@ -14,6 +14,7 @@ This project uses [semantic versioning](https://semver.org/).
 - Add header drag to move the window and header double-click to maximize it.
 - Save and restore the window size, position and maximized state.
 - Add the `/` shortcut to switch to the Search tab and focus the search input.
+- Add a copy button next to the install command in the package detail pane.
 - Add accessible labels, roles and keyboard focus to custom controls.
 - Add unit tests for package filtering and search page slicing.
 - Add a snapshot example that writes UI screenshot PNG files.

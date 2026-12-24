@@ -60,4 +60,17 @@ pub fn register(
             app.global::<AppState>().set_show_detail(false);
         }
     });
+
+    // Copy text (e.g. the install command) to the system clipboard.
+    ui.global::<AppLogic>().on_copy_text(move |text| {
+        match arboard::Clipboard::new()
+            .and_then(|mut clipboard| clipboard.set_text(text.to_string()))
+        {
+            Ok(()) => true,
+            Err(err) => {
+                eprintln!("Could not copy to clipboard: {err}");
+                false
+            }
+        }
+    });
 }

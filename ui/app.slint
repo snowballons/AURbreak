@@ -260,6 +260,7 @@ export global AppLogic {
     // Detail view callbacks
     callback show-package-detail(string);
     callback close-detail();
+    callback copy-text(string) -> bool;
 }
 
 // Invisible keyboard focus handler used by custom buttons.
@@ -1231,6 +1232,15 @@ component PackageDetail inherits Rectangle {
     border-color: Theme.border-default;
     clip: true;
 
+    private property <bool> copied: false;
+
+    // Show the "Copied" state briefly, then return to "Copy".
+    Timer {
+        interval: 1.5s;
+        running: root.copied;
+        triggered => { root.copied = false; }
+    }
+
     // Outer layout containing header, divider, and scrollable content
     VerticalLayout {
         width: 100%;
@@ -1391,12 +1401,56 @@ component PackageDetail inherits Rectangle {
                                 font-size: 12px;
                                 font-weight: 700;
                                 color: Theme.text-accent;
+                                vertical-alignment: center;
                             }
                             Text {
                                 text: AppState.aur-helper + " -S " + root.name;
                                 font-size: 12px;
                                 font-weight: 600;
                                 color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            // Copy the install command to the clipboard.
+                            Rectangle {
+                                height: 24px;
+                                border-radius: 4px;
+                                background: root.copied ? Theme.badge-vote-bg : (copy-touch.has-hover ? Theme.card-bg-hover : Theme.pill-bg);
+                                border-width: 1px;
+                                border-color: copy-focus.has-focus ? Theme.border-selected : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: root.copied ? "Install command copied" : "Copy install command";
+                                accessible-action-default => {
+                                    root.copied = AppLogic.copy-text(AppState.aur-helper + " -S " + root.name);
+                                }
+                                forward-focus: copy-focus;
+                                animate background { duration: 150ms; }
+
+                                copy-focus := KeyFocus {
+                                    activate => {
+                                        root.copied = AppLogic.copy-text(AppState.aur-helper + " -S " + root.name);
+                                    }
+                                }
+
+                                copy-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.copied = AppLogic.copy-text(AppState.aur-helper + " -S " + root.name);
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    alignment: center;
+                                    Text {
+                                        text: root.copied ? "✓ Copied" : "Copy";
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: root.copied ? Theme.vote-color : Theme.text-accent;
+                                        vertical-alignment: center;
+                                    }
+                                }
                             }
                         }
 

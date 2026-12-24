@@ -45,6 +45,7 @@ serde_json = "1.0.154"
 directories = "6.0.0"
 chrono = { version = "0.4.45", features = ["serde"] }
 open = "5.4.5"
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 
 [dev-dependencies]
 png = "0.18"
