@@ -919,7 +919,6 @@ fn main() {
                             }
                             match res {
                                 Ok(search_result) => {
-                                    let total = search_result.resultcount;
                                     let aur_pkgs: Vec<AurPackage> = search_result
                                         .results
                                         .into_iter()
@@ -952,9 +951,11 @@ fn main() {
                                     // Reset to page 1 on every new search result, then slice.
                                     state.set_search_page(1);
                                     state.set_search_error("".into()); // clear any prior error
-                                    state.set_search_result_count(total);
-                                    let page_size = state.get_search_page_size().max(1);
+                                    // Use the returned item count for both the page count
+                                    // and the page-size handler so they always agree.
                                     let actual_count = aur_pkgs.len() as i32;
+                                    state.set_search_result_count(actual_count);
+                                    let page_size = state.get_search_page_size().max(1);
                                     state.set_search_total_pages(
                                         ((actual_count as f64) / (page_size as f64)).ceil().max(1.0)
                                             as i32,
@@ -964,7 +965,7 @@ fn main() {
 
                                     state.set_last_fetched_str("just now".into());
                                     state.set_status_text(
-                                        format!("Found {} packages.", total).into(),
+                                        format!("Found {} packages.", actual_count).into(),
                                     );
                                 }
                                 Err(err) => {
