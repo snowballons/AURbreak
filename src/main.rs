@@ -466,7 +466,7 @@ fn main() {
     });
 
     ui.global::<AppLogic>().on_open_pkg_page(move |pkg_name| {
-        let url = format!("https://aur.archlinux.org/packages/{pkg_name}");
+        let url = client::package_page_url(&pkg_name);
         // open::that() blocks on Linux until xdg-open exits (which can be
         // until the browser window closes). Use that_in_background() so the
         // UI thread is never stalled.

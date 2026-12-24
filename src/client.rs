@@ -362,6 +362,23 @@ pub fn fetch_rss_newest() -> Result<Vec<RssPackage>, FetchError> {
     parse_rss(&xml)
 }
 
+/// Build a URL with one percent-encoded path segment appended to `base`.
+/// `base` must not end with a slash.
+fn path_url(base: &str, segment: &str) -> Result<reqwest::Url, FetchError> {
+    let mut url = reqwest::Url::parse(base).map_err(|e| FetchError::Network(e.to_string()))?;
+    url.path_segments_mut()
+        .map_err(|_| FetchError::Network(format!("Invalid base URL: {base}")))?
+        .push(segment);
+    Ok(url)
+}
+
+/// Build the AUR package page URL for a package name.
+pub fn package_page_url(name: &str) -> String {
+    path_url("https://aur.archlinux.org/packages", name)
+        .map(|u| u.to_string())
+        .unwrap_or_else(|_| format!("https://aur.archlinux.org/packages/{name}"))
+}
+
 /// Build a reqwest client with standard config.
 fn aur_client() -> Result<reqwest::blocking::Client, FetchError> {
     reqwest::blocking::Client::builder()
@@ -402,7 +419,7 @@ pub fn get_package_info(name: &str) -> Result<PackageDetailed, FetchError> {
     let client = aur_client()?;
 
     let resp = client
-        .get(format!("https://aur.archlinux.org/rpc/v5/info/{}", name))
+        .get(path_url("https://aur.archlinux.org/rpc/v5/info", name)?)
         .send()
         .map_err(|e| FetchError::Network(e.to_string()))?;
     let resp = check_status(resp)?;
@@ -455,10 +472,7 @@ pub fn suggest_packages(prefix: &str) -> Result<Vec<String>, FetchError> {
     let client = aur_client()?;
 
     let resp = client
-        .get(format!(
-            "https://aur.archlinux.org/rpc/v5/suggest/{}",
-            prefix
-        ))
+        .get(path_url("https://aur.archlinux.org/rpc/v5/suggest", prefix)?)
         .send()
         .map_err(|e| FetchError::Network(e.to_string()))?;
     let resp = check_status(resp)?;
@@ -475,10 +489,7 @@ pub fn suggest_pkgbases(prefix: &str) -> Result<Vec<String>, FetchError> {
     let client = aur_client()?;
 
     let resp = client
-        .get(format!(
-            "https://aur.archlinux.org/rpc/v5/suggest-pkgbase/{}",
-            prefix
-        ))
+        .get(path_url("https://aur.archlinux.org/rpc/v5/suggest-pkgbase", prefix)?)
         .send()
         .map_err(|e| FetchError::Network(e.to_string()))?;
     let resp = check_status(resp)?;
@@ -564,6 +575,19 @@ mod tests {
     #[test]
     fn test_parse_rfc2822_date_invalid() {
         assert!(parse_rfc2822_date("not a date").is_none());
+    }
+
+    #[test]
+    fn test_path_url_encodes_segment() {
+        let url = path_url("https://aur.archlinux.org/rpc/v5/info", "a?b#c/d%e f").unwrap();
+        assert_eq!(
+            url.as_str(),
+            "https://aur.archlinux.org/rpc/v5/info/a%3Fb%23c%2Fd%25e%20f"
+        );
+        assert_eq!(
+            package_page_url("weird/name"),
+            "https://aur.archlinux.org/packages/weird%2Fname"
+        );
     }
 
     #[test]
