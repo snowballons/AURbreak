@@ -5,9 +5,10 @@ mod storage;
 
 use client::{AurPackage, DetailPackage, RssPackage, SearchBy, SearchResult};
 use slint::VecModel;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 #[allow(clippy::enum_variant_names, clippy::large_enum_variant)]
@@ -90,6 +91,301 @@ pub fn save_snapshot(ui: &AppWindow, output_path: &str) -> Result<(), Box<dyn st
         return Err(format!("convert command failed with status: {status}").into());
     }
     Ok(())
+}
+
+/// State shared between the UI thread and background worker threads.
+struct Shared {
+    ui: slint::Weak<AppWindow>,
+    current_pkgs: Mutex<Vec<AurPackage>>,
+    search_seq: AtomicU64,
+    suggest_seq: AtomicU64,
+    detail_seq: AtomicU64,
+}
+
+type MsgRx = Arc<Mutex<mpsc::Receiver<BackgroundMsg>>>;
+
+fn next_id(counter: &AtomicU64) -> u64 {
+    counter.fetch_add(1, Ordering::SeqCst).wrapping_add(1)
+}
+
+fn current_id(counter: &AtomicU64) -> u64 {
+    counter.load(Ordering::SeqCst)
+}
+
+/// Run `job` on a background thread, send its message, then wake the UI thread
+/// with `invoke_from_event_loop` so no polling timer is needed.
+fn spawn_bg<F>(shared: &Arc<Shared>, rx: &MsgRx, tx: &mpsc::Sender<BackgroundMsg>, job: F)
+where
+    F: FnOnce() -> BackgroundMsg + Send + 'static,
+{
+    let shared = Arc::clone(shared);
+    let rx = Arc::clone(rx);
+    let tx = tx.clone();
+    thread::spawn(move || {
+        let msg = job();
+        let _ = tx.send(msg);
+        let shared2 = Arc::clone(&shared);
+        let rx2 = Arc::clone(&rx);
+        let _ = slint::invoke_from_event_loop(move || drain_messages(&shared2, &rx2));
+    });
+}
+
+/// Runs on the UI thread: handle every message that is ready.
+fn drain_messages(shared: &Arc<Shared>, rx: &MsgRx) {
+    let Some(app) = shared.ui.upgrade() else {
+        return;
+    };
+    loop {
+        let msg = {
+            let Ok(guard) = rx.lock() else {
+                break;
+            };
+            guard.try_recv()
+        };
+        let Ok(msg) = msg else {
+            break;
+        };
+        handle_message(&app, shared, msg);
+    }
+}
+
+fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
+    let state = app.global::<AppState>();
+    match msg {
+        BackgroundMsg::LastUpdatedFetched(res) => {
+            state.set_last_updated_loading(false);
+
+            // Apply the result only on the tab that requested it.
+            if state.get_active_tab() == 0 {
+                match res {
+                    Ok(pkgs) => {
+                        let now = chrono::Utc::now();
+                        storage::save(&pkgs, now);
+                        let filter = state.get_search_filter().to_string();
+                        {
+                            let mut cur = shared.current_pkgs.lock().unwrap();
+                            *cur = pkgs.clone();
+                            apply_filter(app, &cur, &filter);
+                        }
+                        state.set_last_fetched_str("just now".into());
+                        state.set_status_text(
+                            format!("Fetched {} packages successfully.", pkgs.len()).into(),
+                        );
+                    }
+                    Err(err) => {
+                        state.set_status_text(format!("Fetch failed: {}", err).into());
+                    }
+                }
+            }
+        }
+        BackgroundMsg::RssFetched(res) => {
+            state.set_rss_loading(false);
+
+            if state.get_active_tab() == 1 {
+                match res {
+                    Ok(rss_pkgs) => {
+                        let aur_pkgs: Vec<AurPackage> = rss_pkgs
+                            .into_iter()
+                            .map(|r| AurPackage {
+                                name: r.name,
+                                version: "new".to_string(),
+                                votes: 0,
+                                popularity: 0.0,
+                                description: r.description,
+                                maintainer: "".to_string(),
+                                updated_str: r.pub_date,
+                                updated_utc: None,
+                            })
+                            .collect();
+
+                        let filter = state.get_search_filter().to_string();
+                        {
+                            let mut cur = shared.current_pkgs.lock().unwrap();
+                            *cur = aur_pkgs.clone();
+                            apply_filter(app, &cur, &filter);
+                        }
+                        state.set_last_fetched_str("just now".into());
+                        state.set_status_text(
+                            format!("Fetched {} RSS submission items.", aur_pkgs.len()).into(),
+                        );
+                    }
+                    Err(err) => {
+                        state.set_status_text(format!("RSS fetch failed: {}", err).into());
+                    }
+                }
+            }
+        }
+        BackgroundMsg::SearchFetched(id, res) => {
+            if id != current_id(&shared.search_seq) {
+                return;
+            }
+            state.set_search_loading(false);
+
+            if state.get_active_tab() != 2 {
+                return;
+            }
+            match res {
+                Ok(search_result) => {
+                    let aur_pkgs: Vec<AurPackage> = search_result
+                        .results
+                        .into_iter()
+                        .map(|p| AurPackage {
+                            name: p.name,
+                            version: p.version,
+                            votes: p.num_votes,
+                            popularity: p.popularity,
+                            description: p.description.unwrap_or_default(),
+                            maintainer: p.maintainer.unwrap_or_default(),
+                            updated_str: {
+                                let dt = chrono::DateTime::from_timestamp(p.last_modified, 0);
+                                dt.map(|d| d.format("%Y-%m-%d %H:%M (UTC)").to_string())
+                                    .unwrap_or_default()
+                            },
+                            updated_utc: chrono::DateTime::from_timestamp(p.last_modified, 0),
+                        })
+                        .collect();
+
+                    // Reset to page 1 on every new search result, then slice.
+                    state.set_search_page(1);
+                    state.set_search_error("".into()); // clear any prior error
+                    // Use the returned item count for both the page count
+                    // and the page-size handler so they always agree.
+                    let actual_count = aur_pkgs.len() as i32;
+                    state.set_search_result_count(actual_count);
+                    let page_size = state.get_search_page_size().max(1);
+                    state.set_search_total_pages(
+                        ((actual_count as f64) / (page_size as f64)).ceil().max(1.0) as i32,
+                    );
+                    {
+                        let mut cur = shared.current_pkgs.lock().unwrap();
+                        *cur = aur_pkgs;
+                        // Show only the first page of results.
+                        apply_search_page(app, &cur);
+                    }
+
+                    state.set_last_fetched_str("just now".into());
+                    state.set_status_text(format!("Found {} packages.", actual_count).into());
+                }
+                Err(err) => {
+                    state.set_status_text(format!("Search failed: {}", err).into());
+                    state.set_search_error(err.into());
+                }
+            }
+        }
+        BackgroundMsg::SuggestFetched(id, res) => {
+            if id == current_id(&shared.suggest_seq)
+                && let Ok(suggestions) = res
+            {
+                let shared_strings: Vec<slint::SharedString> =
+                    suggestions.into_iter().map(|s| s.into()).collect();
+                state.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
+                    shared_strings,
+                )));
+            }
+        }
+        BackgroundMsg::DetailFetched(id, res) => {
+            if id != current_id(&shared.detail_seq) || !state.get_show_detail() {
+                return;
+            }
+            match res {
+                Ok(detail) => {
+                    state.set_show_detail(true);
+                    state.set_detail_name(detail.name.into());
+                    state.set_detail_version(detail.version.into());
+                    state.set_detail_description(detail.description.into());
+                    state.set_detail_maintainer(detail.maintainer.into());
+                    state.set_detail_votes(detail.votes);
+                    state.set_detail_popularity(detail.popularity as f32);
+                    state.set_detail_url(detail.url.into());
+                    state.set_detail_license(detail.license.join(", ").into());
+
+                    let depends: Vec<slint::SharedString> =
+                        detail.depends.into_iter().map(|s| s.into()).collect();
+                    state
+                        .set_detail_depends(slint::ModelRc::new(slint::VecModel::from(depends)));
+
+                    let make_depends: Vec<slint::SharedString> =
+                        detail.make_depends.into_iter().map(|s| s.into()).collect();
+                    state.set_detail_make_depends(slint::ModelRc::new(slint::VecModel::from(
+                        make_depends,
+                    )));
+
+                    let opt_depends: Vec<slint::SharedString> =
+                        detail.opt_depends.into_iter().map(|s| s.into()).collect();
+                    state.set_detail_opt_depends(slint::ModelRc::new(slint::VecModel::from(
+                        opt_depends,
+                    )));
+
+                    let check_depends: Vec<slint::SharedString> = detail
+                        .check_depends
+                        .into_iter()
+                        .map(|s| s.into())
+                        .collect();
+                    state.set_detail_check_depends(slint::ModelRc::new(slint::VecModel::from(
+                        check_depends,
+                    )));
+
+                    let provides: Vec<slint::SharedString> =
+                        detail.provides.into_iter().map(|s| s.into()).collect();
+                    state
+                        .set_detail_provides(slint::ModelRc::new(slint::VecModel::from(provides)));
+
+                    let conflicts: Vec<slint::SharedString> =
+                        detail.conflicts.into_iter().map(|s| s.into()).collect();
+                    state.set_detail_conflicts(slint::ModelRc::new(slint::VecModel::from(
+                        conflicts,
+                    )));
+
+                    let replaces: Vec<slint::SharedString> =
+                        detail.replaces.into_iter().map(|s| s.into()).collect();
+                    state
+                        .set_detail_replaces(slint::ModelRc::new(slint::VecModel::from(replaces)));
+
+                    let groups: Vec<slint::SharedString> =
+                        detail.groups.into_iter().map(|s| s.into()).collect();
+                    state.set_detail_groups(slint::ModelRc::new(slint::VecModel::from(groups)));
+
+                    let keywords: Vec<slint::SharedString> =
+                        detail.keywords.into_iter().map(|s| s.into()).collect();
+                    state
+                        .set_detail_keywords(slint::ModelRc::new(slint::VecModel::from(keywords)));
+
+                    let co_maintainers: Vec<slint::SharedString> = detail
+                        .co_maintainers
+                        .into_iter()
+                        .map(|s| s.into())
+                        .collect();
+                    state.set_detail_co_maintainers(slint::ModelRc::new(slint::VecModel::from(
+                        co_maintainers,
+                    )));
+                    state.set_detail_submitter(detail.submitter.into());
+                    state.set_detail_first_submitted(
+                        chrono::DateTime::from_timestamp(detail.first_submitted, 0)
+                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+                            .unwrap_or_default()
+                            .into(),
+                    );
+                    state.set_detail_last_modified(
+                        chrono::DateTime::from_timestamp(detail.last_modified, 0)
+                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+                            .unwrap_or_default()
+                            .into(),
+                    );
+                    state.set_detail_out_of_date(
+                        detail
+                            .out_of_date
+                            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
+                            .unwrap_or_default()
+                            .into(),
+                    );
+                }
+                Err(err) => {
+                    state.set_status_text(format!("Detail fetch failed: {}", err).into());
+                }
+            }
+        }
+    }
 }
 
 fn main() {
@@ -324,11 +620,15 @@ fn main() {
 
     let ui = AppWindow::new().expect("Failed to create Slint window");
     let (tx, rx) = mpsc::channel::<BackgroundMsg>();
-    let current_pkgs = Rc::new(RefCell::new(Vec::<AurPackage>::new()));
-    // Monotonic ids invalidate late replies from older requests.
-    let search_seq = Rc::new(Cell::new(0u64));
-    let suggest_seq = Rc::new(Cell::new(0u64));
-    let detail_seq = Rc::new(Cell::new(0u64));
+    let rx: MsgRx = Arc::new(Mutex::new(rx));
+    let shared = Arc::new(Shared {
+        ui: ui.as_weak(),
+        current_pkgs: Mutex::new(Vec::new()),
+        // Monotonic ids invalidate late replies from older requests.
+        search_seq: AtomicU64::new(0),
+        suggest_seq: AtomicU64::new(0),
+        detail_seq: AtomicU64::new(0),
+    });
 
     // Load saved settings & cache stats
     let config = storage::load_config();
@@ -362,7 +662,7 @@ fn main() {
             let age = chrono::Utc::now().signed_duration_since(loaded.fetched_at);
             let state = ui.global::<AppState>();
             state.set_last_fetched_str(format!("cached {} ago", format_duration(age)).into());
-            *current_pkgs.borrow_mut() = loaded.packages.clone();
+            *shared.current_pkgs.lock().unwrap() = loaded.packages.clone();
             apply_filter(&ui, &loaded.packages, "");
             Some((loaded.packages, age))
         }
@@ -372,12 +672,12 @@ fn main() {
     match cached {
         None => {
             // No cache on disk yet — fetch immediately.
-            trigger_last_updated_fetch(&ui, &tx);
+            trigger_last_updated_fetch(&ui, &shared, &rx, &tx);
         }
         Some((_, age)) if age > chrono::Duration::hours(6) => {
             // Cache is stale; refresh in the background while the stale data
             // remains visible so the app feels instant.
-            trigger_last_updated_fetch(&ui, &tx);
+            trigger_last_updated_fetch(&ui, &shared, &rx, &tx);
         }
         Some(_) => {
             // Cache is fresh — nothing to do until the user manually refreshes.
@@ -386,25 +686,26 @@ fn main() {
 
     // Filter callback handler
     let ui_weak = ui.as_weak();
-    let current_pkgs_filter = current_pkgs.clone();
+    let shared_filter = Arc::clone(&shared);
     ui.global::<AppLogic>().on_filter_changed(move |filter| {
         if let Some(app) = ui_weak.upgrade() {
-            let pkgs = current_pkgs_filter.borrow();
-            apply_filter(&app, &pkgs, &filter);
+            let pkgs = shared_filter.current_pkgs.lock().unwrap();
+            apply_filter(&app, pkgs.as_slice(), &filter);
         }
     });
 
     // Callback handlers from AppLogic.
     let ui_weak = ui.as_weak();
     let tx_refresh = tx.clone();
-    let search_seq_refresh = search_seq.clone();
+    let rx_refresh = Arc::clone(&rx);
+    let shared_refresh = Arc::clone(&shared);
     ui.global::<AppLogic>().on_refresh_requested(move || {
         if let Some(app) = ui_weak.upgrade() {
             let tab = app.global::<AppState>().get_active_tab();
             if tab == 0 {
-                trigger_last_updated_fetch(&app, &tx_refresh);
+                trigger_last_updated_fetch(&app, &shared_refresh, &rx_refresh, &tx_refresh);
             } else if tab == 1 {
-                trigger_rss_fetch(&app, &tx_refresh);
+                trigger_rss_fetch(&app, &shared_refresh, &rx_refresh, &tx_refresh);
             } else if tab == 2 {
                 // Re-run current search
                 let state = app.global::<AppState>();
@@ -416,13 +717,14 @@ fn main() {
                         .copied()
                         .unwrap_or(SearchBy::NameDesc);
                     state.set_search_loading(true);
-                    let id = search_seq_refresh.get().wrapping_add(1);
-                    search_seq_refresh.set(id);
+                    let id = next_id(&shared_refresh.search_seq);
+                    let shared = Arc::clone(&shared_refresh);
+                    let rx = Arc::clone(&rx_refresh);
                     let tx = tx_refresh.clone();
-                    thread::spawn(move || {
+                    spawn_bg(&shared, &rx, &tx, move || {
                         let res =
                             client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                        let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
+                        BackgroundMsg::SearchFetched(id, res)
                     });
                 }
             }
@@ -431,7 +733,8 @@ fn main() {
 
     let ui_weak = ui.as_weak();
     let tx_tab = tx.clone();
-    let current_pkgs_tab = current_pkgs.clone();
+    let rx_tab = Arc::clone(&rx);
+    let shared_tab = Arc::clone(&shared);
     ui.global::<AppLogic>().on_tab_changed(move |new_tab| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -447,15 +750,15 @@ fn main() {
             if new_tab == 0 {
                 // Guard: skip if a fetch is already in flight to avoid stacking threads.
                 if !state.get_last_updated_loading() {
-                    trigger_last_updated_fetch(&app, &tx_tab);
+                    trigger_last_updated_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
                 }
             } else if new_tab == 1 {
                 if !state.get_rss_loading() {
-                    trigger_rss_fetch(&app, &tx_tab);
+                    trigger_rss_fetch(&app, &shared_tab, &rx_tab, &tx_tab);
                 }
             } else if new_tab == 2 {
                 // Search tab - don't auto-fetch, wait for user query
-                current_pkgs_tab.borrow_mut().clear();
+                shared_tab.current_pkgs.lock().unwrap().clear();
                 state.set_packages(slint::ModelRc::new(VecModel::default()));
                 state.set_total_items_count(0);
                 state.set_displayed_items_count(0);
@@ -551,7 +854,7 @@ fn main() {
         });
 
     let ui_weak = ui.as_weak();
-    let current_pkgs_pgsize = current_pkgs.clone();
+    let shared_pgsize = Arc::clone(&shared);
     ui.global::<AppLogic>()
         .on_search_page_size_changed(move |size| {
             if let Some(app) = ui_weak.upgrade() {
@@ -564,8 +867,8 @@ fn main() {
                         ((count as f64) / (size as f64)).ceil().max(1.0) as i32
                     );
                     // Re-slice the existing results for the new page size.
-                    let pkgs = current_pkgs_pgsize.borrow();
-                    apply_search_page(&app, &pkgs);
+                    let pkgs = shared_pgsize.current_pkgs.lock().unwrap();
+                    apply_search_page(&app, pkgs.as_slice());
                 }
                 let mut cfg = storage::load_config();
                 cfg.search_page_size = size;
@@ -588,7 +891,8 @@ fn main() {
     // Search callback
     let ui_weak = ui.as_weak();
     let tx_search = tx.clone();
-    let search_seq_req = search_seq.clone();
+    let rx_search = Arc::clone(&rx);
+    let shared_search = Arc::clone(&shared);
     ui.global::<AppLogic>()
         .on_search_requested(move |query, by, _page| {
             if let Some(app) = ui_weak.upgrade() {
@@ -608,16 +912,17 @@ fn main() {
                     .collect();
                 state.set_search_history(slint::ModelRc::new(slint::VecModel::from(hist)));
 
-                let id = search_seq_req.get().wrapping_add(1);
-                search_seq_req.set(id);
-                let tx = tx_search.clone();
+                let id = next_id(&shared_search.search_seq);
                 let by = SearchBy::all()
                     .get(by as usize)
                     .copied()
                     .unwrap_or(SearchBy::NameDesc);
-                thread::spawn(move || {
+                let shared = Arc::clone(&shared_search);
+                let rx = Arc::clone(&rx_search);
+                let tx = tx_search.clone();
+                spawn_bg(&shared, &rx, &tx, move || {
                     let res = client::search_packages(&q, Some(by)).map_err(|e| e.to_string());
-                    let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
+                    BackgroundMsg::SearchFetched(id, res)
                 });
             }
         });
@@ -627,13 +932,13 @@ fn main() {
     // on each call; only the final keystroke within the debounce window fires.
     let ui_weak = ui.as_weak();
     let tx_suggest = tx.clone();
-    let suggest_seq_cb = suggest_seq.clone();
+    let rx_suggest = Arc::clone(&rx);
+    let shared_suggest = Arc::clone(&shared);
     let debounce_timer = Rc::new(RefCell::new(slint::Timer::default()));
     ui.global::<AppLogic>().on_get_suggestions(move |prefix| {
         let prefix_str = prefix.to_string();
         // Every keystroke invalidates any earlier suggestion request.
-        let id = suggest_seq_cb.get().wrapping_add(1);
-        suggest_seq_cb.set(id);
+        let id = next_id(&shared_suggest.suggest_seq);
         if prefix_str.len() < 2 {
             // Cancel a pending debounce so an older longer prefix cannot fire.
             debounce_timer.borrow().stop();
@@ -645,6 +950,8 @@ fn main() {
             return;
         }
         let tx = tx_suggest.clone();
+        let rx = Arc::clone(&rx_suggest);
+        let shared = Arc::clone(&shared_suggest);
         let ui_weak2 = ui_weak.clone();
         let timer_ref = debounce_timer.clone();
         // Restart the debounce window.
@@ -657,11 +964,13 @@ fn main() {
                 if ui_weak2.upgrade().is_none() {
                     return;
                 }
-                let res_tx = tx.clone();
                 let p = prefix_str.clone();
-                thread::spawn(move || {
+                let shared = Arc::clone(&shared);
+                let rx = Arc::clone(&rx);
+                let tx = tx.clone();
+                spawn_bg(&shared, &rx, &tx, move || {
                     let res = client::suggest_packages(&p).map_err(|e| e.to_string());
-                    let _ = res_tx.send(BackgroundMsg::SuggestFetched(id, res));
+                    BackgroundMsg::SuggestFetched(id, res)
                 });
             },
         );
@@ -672,7 +981,7 @@ fn main() {
     // the requested page. No new network request needed: AUR RPC v5 returns
     // all results in a single response.
     let ui_weak = ui.as_weak();
-    let current_pkgs_page = current_pkgs.clone();
+    let shared_page = Arc::clone(&shared);
     ui.global::<AppLogic>().on_search_page_changed(move |page| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -680,15 +989,16 @@ fn main() {
                 return;
             }
             state.set_search_page(page);
-            let pkgs = current_pkgs_page.borrow();
-            apply_search_page(&app, &pkgs);
+            let pkgs = shared_page.current_pkgs.lock().unwrap();
+            apply_search_page(&app, pkgs.as_slice());
         }
     });
 
     // Search by changed callback
     let ui_weak = ui.as_weak();
     let tx_by = tx.clone();
-    let search_seq_by = search_seq.clone();
+    let rx_by = Arc::clone(&rx);
+    let shared_by = Arc::clone(&shared);
     ui.global::<AppLogic>().on_search_by_changed(move |by| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -701,12 +1011,13 @@ fn main() {
                 .copied()
                 .unwrap_or(SearchBy::NameDesc);
             state.set_search_loading(true);
-            let id = search_seq_by.get().wrapping_add(1);
-            search_seq_by.set(id);
+            let id = next_id(&shared_by.search_seq);
+            let shared = Arc::clone(&shared_by);
+            let rx = Arc::clone(&rx_by);
             let tx = tx_by.clone();
-            thread::spawn(move || {
+            spawn_bg(&shared, &rx, &tx, move || {
                 let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
+                BackgroundMsg::SearchFetched(id, res)
             });
         }
     });
@@ -714,7 +1025,8 @@ fn main() {
     // Show package detail callback
     let ui_weak = ui.as_weak();
     let tx_detail = tx.clone();
-    let detail_seq_cb = detail_seq.clone();
+    let rx_detail = Arc::clone(&rx);
+    let shared_detail = Arc::clone(&shared);
     ui.global::<AppLogic>().on_show_package_detail(move |name| {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -742,25 +1054,26 @@ fn main() {
             state.set_detail_last_modified("".into());
             state.set_detail_out_of_date("".into());
 
-            let id = detail_seq_cb.get().wrapping_add(1);
-            detail_seq_cb.set(id);
+            let id = next_id(&shared_detail.detail_seq);
             let name_str = name.to_string();
+            let shared = Arc::clone(&shared_detail);
+            let rx = Arc::clone(&rx_detail);
             let tx = tx_detail.clone();
-            thread::spawn(move || {
+            spawn_bg(&shared, &rx, &tx, move || {
                 let res = client::get_package_info(&name_str)
                     .map_err(|e| e.to_string())
                     .map(DetailPackage::from_detailed);
-                let _ = tx.send(BackgroundMsg::DetailFetched(id, res));
+                BackgroundMsg::DetailFetched(id, res)
             });
         }
     });
 
     // Close detail callback
     let ui_weak = ui.as_weak();
-    let detail_seq_close = detail_seq.clone();
+    let shared_close = Arc::clone(&shared);
     ui.global::<AppLogic>().on_close_detail(move || {
         // Invalidate any in-flight detail reply so it cannot reopen the pane.
-        detail_seq_close.set(detail_seq_close.get().wrapping_add(1));
+        next_id(&shared_close.detail_seq);
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
             state.set_show_detail(false);
@@ -781,7 +1094,8 @@ fn main() {
     // search-by setting. Used by the error state retry button.
     let ui_weak = ui.as_weak();
     let tx_retry = tx.clone();
-    let search_seq_retry = search_seq.clone();
+    let rx_retry = Arc::clone(&rx);
+    let shared_retry = Arc::clone(&shared);
     ui.global::<AppLogic>().on_retry_search(move || {
         if let Some(app) = ui_weak.upgrade() {
             let state = app.global::<AppState>();
@@ -796,335 +1110,60 @@ fn main() {
             state.set_search_loading(true);
             state.set_search_error("".into());
             state.set_status_text(format!("Retrying search for \"{}\"…", query).into());
-            let id = search_seq_retry.get().wrapping_add(1);
-            search_seq_retry.set(id);
+            let id = next_id(&shared_retry.search_seq);
+            let shared = Arc::clone(&shared_retry);
+            let rx = Arc::clone(&rx_retry);
             let tx = tx_retry.clone();
-            thread::spawn(move || {
+            spawn_bg(&shared, &rx, &tx, move || {
                 let res = client::search_packages(&query, Some(by)).map_err(|e| e.to_string());
-                let _ = tx.send(BackgroundMsg::SearchFetched(id, res));
+                BackgroundMsg::SearchFetched(id, res)
             });
         }
     });
 
     // Dismiss suggestions (e.g. Esc pressed in search input)
     let ui_weak = ui.as_weak();
-    let suggest_seq_dismiss = suggest_seq.clone();
+    let shared_dismiss = Arc::clone(&shared);
     ui.global::<AppLogic>().on_dismiss_suggestions(move || {
-        suggest_seq_dismiss.set(suggest_seq_dismiss.get().wrapping_add(1));
+        next_id(&shared_dismiss.suggest_seq);
         if let Some(app) = ui_weak.upgrade() {
             app.global::<AppState>()
                 .set_suggestions(slint::ModelRc::new(VecModel::default()));
         }
     });
 
-    // Event loop poll for background thread messages.
-    let ui_weak = ui.as_weak();
-    let current_pkgs_event = current_pkgs.clone();
-    let search_seq_event = search_seq.clone();
-    let suggest_seq_event = suggest_seq.clone();
-    let detail_seq_event = detail_seq.clone();
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        std::time::Duration::from_millis(100),
-        move || {
-            // Advance spinner frame while any loading is active.
-            if let Some(app) = ui_weak.upgrade() {
-                let state = app.global::<AppState>();
-                if state.get_search_loading() || state.get_loading() {
-                    state.set_spinner_frame((state.get_spinner_frame() + 1) % 8);
-                }
-            }
-            while let Ok(msg) = rx.try_recv() {
-                if let Some(app) = ui_weak.upgrade() {
-                    let state = app.global::<AppState>();
-                    match msg {
-                        BackgroundMsg::LastUpdatedFetched(res) => {
-                            state.set_last_updated_loading(false);
-
-                            // Apply the result only on the tab that requested it.
-                            if state.get_active_tab() == 0 {
-                                match res {
-                                    Ok(pkgs) => {
-                                        let now = chrono::Utc::now();
-                                        storage::save(&pkgs, now);
-                                        *current_pkgs_event.borrow_mut() = pkgs.clone();
-                                        let filter = state.get_search_filter().to_string();
-                                        apply_filter(&app, &pkgs, &filter);
-                                        state.set_last_fetched_str("just now".into());
-                                        state.set_status_text(
-                                            format!(
-                                                "Fetched {} packages successfully.",
-                                                pkgs.len()
-                                            )
-                                            .into(),
-                                        );
-                                    }
-                                    Err(err) => {
-                                        state.set_status_text(
-                                            format!("Fetch failed: {}", err).into(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        BackgroundMsg::RssFetched(res) => {
-                            state.set_rss_loading(false);
-
-                            if state.get_active_tab() == 1 {
-                                match res {
-                                    Ok(rss_pkgs) => {
-                                        let aur_pkgs: Vec<AurPackage> = rss_pkgs
-                                            .into_iter()
-                                            .map(|r| AurPackage {
-                                                name: r.name,
-                                                version: "new".to_string(),
-                                                votes: 0,
-                                                popularity: 0.0,
-                                                description: r.description,
-                                                maintainer: "".to_string(),
-                                                updated_str: r.pub_date,
-                                                updated_utc: None,
-                                            })
-                                            .collect();
-
-                                        *current_pkgs_event.borrow_mut() = aur_pkgs.clone();
-                                        let filter = state.get_search_filter().to_string();
-                                        apply_filter(&app, &aur_pkgs, &filter);
-                                        state.set_last_fetched_str("just now".into());
-                                        state.set_status_text(
-                                            format!(
-                                                "Fetched {} RSS submission items.",
-                                                aur_pkgs.len()
-                                            )
-                                            .into(),
-                                        );
-                                    }
-                                    Err(err) => {
-                                        state.set_status_text(
-                                            format!("RSS fetch failed: {}", err).into(),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        BackgroundMsg::SearchFetched(id, res) => {
-                            if id != search_seq_event.get() {
-                                continue;
-                            }
-                            state.set_search_loading(false);
-
-                            if state.get_active_tab() != 2 {
-                                continue;
-                            }
-                            match res {
-                                Ok(search_result) => {
-                                    let aur_pkgs: Vec<AurPackage> = search_result
-                                        .results
-                                        .into_iter()
-                                        .map(|p| AurPackage {
-                                            name: p.name,
-                                            version: p.version,
-                                            votes: p.num_votes,
-                                            popularity: p.popularity,
-                                            description: p.description.unwrap_or_default(),
-                                            maintainer: p.maintainer.unwrap_or_default(),
-                                            updated_str: {
-                                                let dt = chrono::DateTime::from_timestamp(
-                                                    p.last_modified,
-                                                    0,
-                                                );
-                                                dt.map(|d| {
-                                                    d.format("%Y-%m-%d %H:%M (UTC)").to_string()
-                                                })
-                                                .unwrap_or_default()
-                                            },
-                                            updated_utc: chrono::DateTime::from_timestamp(
-                                                p.last_modified,
-                                                0,
-                                            ),
-                                        })
-                                        .collect();
-
-                                    *current_pkgs_event.borrow_mut() = aur_pkgs.clone();
-
-                                    // Reset to page 1 on every new search result, then slice.
-                                    state.set_search_page(1);
-                                    state.set_search_error("".into()); // clear any prior error
-                                    // Use the returned item count for both the page count
-                                    // and the page-size handler so they always agree.
-                                    let actual_count = aur_pkgs.len() as i32;
-                                    state.set_search_result_count(actual_count);
-                                    let page_size = state.get_search_page_size().max(1);
-                                    state.set_search_total_pages(
-                                        ((actual_count as f64) / (page_size as f64)).ceil().max(1.0)
-                                            as i32,
-                                    );
-                                    // Show only the first page of results.
-                                    apply_search_page(&app, &aur_pkgs);
-
-                                    state.set_last_fetched_str("just now".into());
-                                    state.set_status_text(
-                                        format!("Found {} packages.", actual_count).into(),
-                                    );
-                                }
-                                Err(err) => {
-                                    state.set_status_text(format!("Search failed: {}", err).into());
-                                    state.set_search_error(err.into());
-                                }
-                            }
-                        }
-                        BackgroundMsg::SuggestFetched(id, res) => {
-                            if id == suggest_seq_event.get()
-                                && let Ok(suggestions) = res
-                            {
-                                let shared: Vec<slint::SharedString> =
-                                    suggestions.into_iter().map(|s| s.into()).collect();
-                                state.set_suggestions(slint::ModelRc::new(slint::VecModel::from(
-                                    shared,
-                                )));
-                            }
-                        }
-                        BackgroundMsg::DetailFetched(id, res) => {
-                            if id != detail_seq_event.get() || !state.get_show_detail() {
-                                continue;
-                            }
-                            match res {
-                                Ok(detail) => {
-                                    state.set_show_detail(true);
-                                    state.set_detail_name(detail.name.into());
-                                    state.set_detail_version(detail.version.into());
-                                    state.set_detail_description(detail.description.into());
-                                    state.set_detail_maintainer(detail.maintainer.into());
-                                    state.set_detail_votes(detail.votes);
-                                    state.set_detail_popularity(detail.popularity as f32);
-                                    state.set_detail_url(detail.url.into());
-                                    state.set_detail_license(detail.license.join(", ").into());
-
-                                    let depends: Vec<slint::SharedString> =
-                                        detail.depends.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_depends(slint::ModelRc::new(
-                                        slint::VecModel::from(depends),
-                                    ));
-
-                                    let make_depends: Vec<slint::SharedString> =
-                                        detail.make_depends.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_make_depends(slint::ModelRc::new(
-                                        slint::VecModel::from(make_depends),
-                                    ));
-
-                                    let opt_depends: Vec<slint::SharedString> =
-                                        detail.opt_depends.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_opt_depends(slint::ModelRc::new(
-                                        slint::VecModel::from(opt_depends),
-                                    ));
-
-                                    let check_depends: Vec<slint::SharedString> = detail
-                                        .check_depends
-                                        .into_iter()
-                                        .map(|s| s.into())
-                                        .collect();
-                                    state.set_detail_check_depends(slint::ModelRc::new(
-                                        slint::VecModel::from(check_depends),
-                                    ));
-
-                                    let provides: Vec<slint::SharedString> =
-                                        detail.provides.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_provides(slint::ModelRc::new(
-                                        slint::VecModel::from(provides),
-                                    ));
-
-                                    let conflicts: Vec<slint::SharedString> =
-                                        detail.conflicts.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_conflicts(slint::ModelRc::new(
-                                        slint::VecModel::from(conflicts),
-                                    ));
-
-                                    let replaces: Vec<slint::SharedString> =
-                                        detail.replaces.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_replaces(slint::ModelRc::new(
-                                        slint::VecModel::from(replaces),
-                                    ));
-
-                                    let groups: Vec<slint::SharedString> =
-                                        detail.groups.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_groups(slint::ModelRc::new(
-                                        slint::VecModel::from(groups),
-                                    ));
-
-                                    let keywords: Vec<slint::SharedString> =
-                                        detail.keywords.into_iter().map(|s| s.into()).collect();
-                                    state.set_detail_keywords(slint::ModelRc::new(
-                                        slint::VecModel::from(keywords),
-                                    ));
-
-                                    let co_maintainers: Vec<slint::SharedString> = detail
-                                        .co_maintainers
-                                        .into_iter()
-                                        .map(|s| s.into())
-                                        .collect();
-                                    state.set_detail_co_maintainers(slint::ModelRc::new(
-                                        slint::VecModel::from(co_maintainers),
-                                    ));
-                                    state.set_detail_submitter(detail.submitter.into());
-                                    state.set_detail_first_submitted(
-                                        chrono::DateTime::from_timestamp(detail.first_submitted, 0)
-                                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-                                            .unwrap_or_default()
-                                            .into(),
-                                    );
-                                    state.set_detail_last_modified(
-                                        chrono::DateTime::from_timestamp(detail.last_modified, 0)
-                                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-                                            .unwrap_or_default()
-                                            .into(),
-                                    );
-                                    state.set_detail_out_of_date(
-                                        detail
-                                            .out_of_date
-                                            .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
-                                            .map(|d| d.format("%Y-%m-%d %H:%M UTC").to_string())
-                                            .unwrap_or_default()
-                                            .into(),
-                                    );
-                                }
-                                Err(err) => {
-                                    state.set_status_text(
-                                        format!("Detail fetch failed: {}", err).into(),
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-    );
-
     ui.run().expect("Failed to run Slint app");
 }
 
-fn trigger_last_updated_fetch(app: &AppWindow, tx: &mpsc::Sender<BackgroundMsg>) {
+fn trigger_last_updated_fetch(
+    app: &AppWindow,
+    shared: &Arc<Shared>,
+    rx: &MsgRx,
+    tx: &mpsc::Sender<BackgroundMsg>,
+) {
     let state = app.global::<AppState>();
     state.set_last_updated_loading(true);
     state.set_status_text("Fetching latest modified packages from aur.archlinux.org…".into());
 
-    let tx = tx.clone();
-    thread::spawn(move || {
+    spawn_bg(shared, rx, tx, || {
         let res = client::fetch_last_updated().map_err(|e| e.to_string());
-        let _ = tx.send(BackgroundMsg::LastUpdatedFetched(res));
+        BackgroundMsg::LastUpdatedFetched(res)
     });
 }
 
-fn trigger_rss_fetch(app: &AppWindow, tx: &mpsc::Sender<BackgroundMsg>) {
+fn trigger_rss_fetch(
+    app: &AppWindow,
+    shared: &Arc<Shared>,
+    rx: &MsgRx,
+    tx: &mpsc::Sender<BackgroundMsg>,
+) {
     let state = app.global::<AppState>();
     state.set_rss_loading(true);
     state.set_status_text("Fetching newest RSS submissions from aur.archlinux.org…".into());
 
-    let tx = tx.clone();
-    thread::spawn(move || {
+    spawn_bg(shared, rx, tx, || {
         let res = client::fetch_rss_newest().map_err(|e| e.to_string());
-        let _ = tx.send(BackgroundMsg::RssFetched(res));
+        BackgroundMsg::RssFetched(res)
     });
 }
 
