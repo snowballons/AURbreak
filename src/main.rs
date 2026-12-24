@@ -20,27 +20,41 @@ enum BackgroundMsg {
     DetailFetched(u64, Result<DetailPackage, String>),
 }
 
-fn apply_filter(app: &AppWindow, packages: &[AurPackage], filter: &str) {
+fn search_haystack(p: &AurPackage) -> String {
+    format!("{}\n{}\n{}", p.name, p.description, p.maintainer).to_lowercase()
+}
+
+fn build_lower(packages: &[AurPackage]) -> Vec<String> {
+    packages.iter().map(search_haystack).collect()
+}
+
+/// Apply the text filter using a precomputed lowercase search text per package.
+fn apply_filter(app: &AppWindow, packages: &[AurPackage], lower: &[String], filter: &str) {
     let state = app.global::<AppState>();
     state.set_total_items_count(packages.len() as i32);
     let trimmed = filter.trim();
     if trimmed.is_empty() {
-        state.set_packages(slint::ModelRc::new(packages_to_model(packages)));
+        state.set_packages(slint::ModelRc::new(packages_to_model(packages.iter())));
         state.set_displayed_items_count(packages.len() as i32);
     } else {
         let q = trimmed.to_lowercase();
-        let filtered: Vec<AurPackage> = packages
+        let matched: Vec<&AurPackage> = lower
             .iter()
-            .filter(|p| {
-                p.name.to_lowercase().contains(&q)
-                    || p.description.to_lowercase().contains(&q)
-                    || p.maintainer.to_lowercase().contains(&q)
-            })
-            .cloned()
+            .zip(packages.iter())
+            .filter(|(haystack, _)| haystack.contains(&q))
+            .map(|(_, pkg)| pkg)
             .collect();
-        state.set_displayed_items_count(filtered.len() as i32);
-        state.set_packages(slint::ModelRc::new(packages_to_model(&filtered)));
+        state.set_displayed_items_count(matched.len() as i32);
+        state.set_packages(slint::ModelRc::new(packages_to_model(matched.into_iter())));
     }
+    // A changed filter starts the list at the top again.
+    state.set_list_scroll_y(0.0);
+}
+
+/// Convenience for static lists (snapshots): build the index and apply once.
+fn apply_filter_fresh(app: &AppWindow, packages: &[AurPackage], filter: &str) {
+    let lower = build_lower(packages);
+    apply_filter(app, packages, &lower, filter);
 }
 
 /// Apply client-side pagination to search results.
@@ -62,9 +76,11 @@ fn apply_search_page(app: &AppWindow, all_results: &[AurPackage]) {
     } else {
         &[]
     };
-    state.set_packages(slint::ModelRc::new(packages_to_model(slice)));
+    state.set_packages(slint::ModelRc::new(packages_to_model(slice.iter())));
     state.set_displayed_items_count(slice.len() as i32);
     state.set_total_items_count(all_results.len() as i32);
+    // A page change starts the list at the top again.
+    state.set_list_scroll_y(0.0);
 }
 
 pub fn save_snapshot(ui: &AppWindow, output_path: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -135,7 +151,16 @@ impl WorkerPool {
 #[derive(Default)]
 struct TabData {
     packages: Vec<AurPackage>,
+    /// Lowercase search text, one entry per package in the same order.
+    lower: Vec<String>,
     fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl TabData {
+    fn set_packages(&mut self, packages: Vec<AurPackage>) {
+        self.lower = build_lower(&packages);
+        self.packages = packages;
+    }
 }
 
 /// How long each feed stays fresh before the next tab visit refetches it.
@@ -213,10 +238,10 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     let active = state.get_active_tab();
                     {
                         let mut tabs = shared.tabs.lock().unwrap();
-                        tabs[0].packages = pkgs;
+                        tabs[0].set_packages(pkgs);
                         tabs[0].fetched_at = Some(chrono::Utc::now());
                         if active == 0 {
-                            apply_filter(app, &tabs[0].packages, &filter);
+                            apply_filter(app, &tabs[0].packages, &tabs[0].lower, &filter);
                         }
                     }
                     if active == 0 {
@@ -257,10 +282,10 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     let active = state.get_active_tab();
                     {
                         let mut tabs = shared.tabs.lock().unwrap();
-                        tabs[1].packages = aur_pkgs;
+                        tabs[1].set_packages(aur_pkgs);
                         tabs[1].fetched_at = Some(chrono::Utc::now());
                         if active == 1 {
-                            apply_filter(app, &tabs[1].packages, &filter);
+                            apply_filter(app, &tabs[1].packages, &tabs[1].lower, &filter);
                         }
                     }
                     if active == 1 {
@@ -318,7 +343,7 @@ fn handle_message(app: &AppWindow, shared: &Shared, msg: BackgroundMsg) {
                     );
                     {
                         let mut tabs = shared.tabs.lock().unwrap();
-                        tabs[2].packages = aur_pkgs;
+                        tabs[2].set_packages(aur_pkgs);
                         tabs[2].fetched_at = Some(chrono::Utc::now());
                         if active {
                             // Show only the first page of results.
@@ -526,7 +551,7 @@ fn main() {
         state.set_active_tab(0);
         state.set_last_fetched_str("just now".into());
         state.set_status_text("Loaded 5 packages • Ready".into());
-        apply_filter(&ui_main, &mock_pkgs, "");
+                    apply_filter_fresh(&ui_main, &mock_pkgs, "");
 
         if let Err(e) = save_snapshot(&ui_main, &format!("{out_dir}/aur-view-last-modified.png")) {
             eprintln!("Failed to save last-modified snapshot: {e}");
@@ -550,7 +575,7 @@ fn main() {
             updated_str: "2025-04-05 20:08 (UTC)".to_string(),
             updated_utc: None,
         }];
-        apply_filter(&ui_search, &search_pkgs, "");
+        apply_filter_fresh(&ui_search, &search_pkgs, "");
         state_search.set_status_text("Found 1 package.".into());
         if let Err(e) = save_snapshot(&ui_search, &format!("{out_dir}/aur-view-search.png")) {
             eprintln!("Failed to save search snapshot: {e}");
@@ -564,7 +589,7 @@ fn main() {
         state_detail.set_search_result_count(1);
         state_detail.set_search_page(1);
         state_detail.set_search_total_pages(1);
-        apply_filter(&ui_detail, &search_pkgs, "");
+        apply_filter_fresh(&ui_detail, &search_pkgs, "");
         state_detail.set_status_text("Found 1 package.".into());
         state_detail.set_show_detail(true);
         state_detail.set_detail_name("telegram-a-appimage".into());
@@ -600,7 +625,7 @@ fn main() {
         state_dark.set_active_tab(0);
         state_dark.set_last_fetched_str("just now".into());
         state_dark.set_status_text("Loaded 5 packages • Ready".into());
-        apply_filter(&ui_dark, &mock_pkgs, "");
+        apply_filter_fresh(&ui_dark, &mock_pkgs, "");
         if let Err(e) = save_snapshot(
             &ui_dark,
             &format!("{out_dir}/aur-view-last-modified-dark.png"),
@@ -617,7 +642,7 @@ fn main() {
         state_detail_dark.set_search_result_count(1);
         state_detail_dark.set_search_page(1);
         state_detail_dark.set_search_total_pages(1);
-        apply_filter(&ui_detail_dark, &search_pkgs, "");
+        apply_filter_fresh(&ui_detail_dark, &search_pkgs, "");
         state_detail_dark.set_status_text("Found 1 package.".into());
         state_detail_dark.set_show_detail(true);
         state_detail_dark.set_detail_name("telegram-a-appimage".into());
@@ -732,10 +757,10 @@ fn main() {
             state.set_last_fetched_str(format!("cached {} ago", format_duration(age)).into());
             {
                 let mut tabs = shared.tabs.lock().unwrap();
-                tabs[0].packages = loaded.packages.clone();
+                tabs[0].set_packages(loaded.packages.clone());
                 tabs[0].fetched_at = Some(loaded.fetched_at);
             }
-            apply_filter(&ui, &loaded.packages, "");
+            apply_filter_fresh(&ui, &loaded.packages, "");
             Some((loaded.packages, age))
         }
         _ => None,
@@ -757,14 +782,30 @@ fn main() {
     }
 
     // Filter callback handler
+    // Debounce filter edits by 100 ms so typing does not rebuild the list on
+    // every keystroke.
     let ui_weak = ui.as_weak();
     let shared_filter = Arc::clone(&shared);
-    ui.global::<AppLogic>().on_filter_changed(move |filter| {
-        if let Some(app) = ui_weak.upgrade() {
-            let tab = app.global::<AppState>().get_active_tab().clamp(0, 2) as usize;
-            let tabs = shared_filter.tabs.lock().unwrap();
-            apply_filter(&app, &tabs[tab].packages, &filter);
-        }
+    let filter_timer = Rc::new(RefCell::new(slint::Timer::default()));
+    ui.global::<AppLogic>().on_filter_changed(move |_filter| {
+        let ui_weak2 = ui_weak.clone();
+        let shared2 = Arc::clone(&shared_filter);
+        let timer_ref = filter_timer.clone();
+        let new_timer = slint::Timer::default();
+        new_timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_millis(100),
+            move || {
+                if let Some(app) = ui_weak2.upgrade() {
+                    let state = app.global::<AppState>();
+                    let filter = state.get_search_filter().to_string();
+                    let tab = state.get_active_tab().clamp(0, 2) as usize;
+                    let tabs = shared2.tabs.lock().unwrap();
+                    apply_filter(&app, &tabs[tab].packages, &tabs[tab].lower, &filter);
+                }
+            },
+        );
+        *timer_ref.borrow_mut() = new_timer;
     });
 
     // Callback handlers from AppLogic.
@@ -835,7 +876,7 @@ fn main() {
                 let stale = {
                     let tabs = shared_tab.tabs.lock().unwrap();
                     let tab = &tabs[new_tab as usize];
-                    apply_filter(&app, &tab.packages, "");
+                    apply_filter(&app, &tab.packages, &tab.lower, "");
                     match tab.fetched_at {
                         None => true,
                         Some(fetched) => {
@@ -1266,22 +1307,21 @@ fn trigger_rss_fetch(
     });
 }
 
-fn packages_to_model(pkgs: &[AurPackage]) -> VecModel<PackageItem> {
-    pkgs.iter()
-        .map(|p| PackageItem {
-            name: p.name.clone().into(),
-            version: p.version.clone().into(),
-            votes: p.votes,
-            popularity: if p.popularity > 0.0 {
-                format!("{:.2}", p.popularity).into()
-            } else {
-                "".to_string().into()
-            },
-            description: p.description.clone().into(),
-            maintainer: p.maintainer.clone().into(),
-            updated: p.updated_str.clone().into(),
-        })
-        .collect()
+fn packages_to_model<'a>(pkgs: impl Iterator<Item = &'a AurPackage>) -> VecModel<PackageItem> {
+    pkgs.map(|p| PackageItem {
+        name: p.name.clone().into(),
+        version: p.version.clone().into(),
+        votes: p.votes,
+        popularity: if p.popularity > 0.0 {
+            format!("{:.2}", p.popularity).into()
+        } else {
+            "".to_string().into()
+        },
+        description: p.description.clone().into(),
+        maintainer: p.maintainer.clone().into(),
+        updated: p.updated_str.clone().into(),
+    })
+    .collect()
 }
 
 fn format_duration(dur: chrono::Duration) -> String {
