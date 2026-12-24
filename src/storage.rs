@@ -166,6 +166,7 @@ pub fn save(packages: &[AurPackage], fetched_at: DateTime<Utc>) {
 
 /// Persistent user settings configuration
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct AppConfig {
     pub theme_mode: i32, // 0 = System, 1 = Dark, 2 = Light, 3 = Nord, 4 = Dracula, 5 = Catppuccin, 6 = Solarized Light
     pub aur_helper: String, // "yay", "paru", "pikaur", "aura", "pacman"
@@ -263,18 +264,50 @@ pub fn config_file() -> PathBuf {
 }
 
 /// Load configuration from disk, falling back to defaults if not found or corrupted.
+/// A config file that fails to parse is moved to `config.json.bak` so the next
+/// save cannot silently destroy the user's settings.
 pub fn load_config() -> AppConfig {
     let path = config_file();
     if !path.exists() {
         return AppConfig::default();
     }
-    let mut cfg: AppConfig = match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        Err(_) => AppConfig::default(),
+    let cfg: AppConfig = match std::fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(cfg) => cfg,
+            Err(err) => {
+                eprintln!("Config parse error: {err}; moving it to config.json.bak");
+                let bak = path.with_extension("json.bak");
+                if let Err(err) = std::fs::rename(&path, &bak) {
+                    eprintln!("Could not back up config file: {err}");
+                }
+                AppConfig::default()
+            }
+        },
+        Err(err) => {
+            eprintln!("Could not read config file: {err}");
+            AppConfig::default()
+        }
     };
-    // Ignore unknown theme ids from newer or hand-edited config files.
+    validate_config(cfg)
+}
+
+/// Clamp unknown or hand-edited values back to defaults.
+fn validate_config(mut cfg: AppConfig) -> AppConfig {
+    let default = AppConfig::default();
     if !(0..=6).contains(&cfg.theme_mode) {
-        cfg.theme_mode = 0;
+        cfg.theme_mode = default.theme_mode;
+    }
+    if !(0..=7).contains(&cfg.default_search_by) {
+        cfg.default_search_by = default.default_search_by;
+    }
+    if !matches!(cfg.search_page_size, 25 | 50 | 100) {
+        cfg.search_page_size = default.search_page_size;
+    }
+    if !matches!(
+        cfg.aur_helper.as_str(),
+        "yay" | "paru" | "pikaur" | "aura" | "pacman"
+    ) {
+        cfg.aur_helper = default.aur_helper;
     }
     cfg
 }
@@ -459,6 +492,50 @@ mod tests {
 
             let loaded = load_config();
             assert_eq!(loaded, cfg);
+        });
+    }
+
+    #[test]
+    fn test_config_bad_file_is_backed_up() {
+        let dir = tmp_dir();
+        with_test_dir(&dir, || {
+            let path = config_file();
+            ensure_parent(&path);
+            fs::write(&path, b"{ not valid json").unwrap();
+            assert_eq!(load_config(), AppConfig::default());
+            assert!(!path.exists());
+            assert!(path.with_extension("json.bak").exists());
+        });
+    }
+
+    #[test]
+    fn test_config_invalid_values_use_defaults() {
+        let dir = tmp_dir();
+        with_test_dir(&dir, || {
+            let path = config_file();
+            ensure_parent(&path);
+            fs::write(
+                &path,
+                br#"{"theme_mode":99,"aur_helper":"nope","default_search_by":99,"search_page_size":7}"#,
+            )
+            .unwrap();
+            let cfg = load_config();
+            assert_eq!(cfg, AppConfig::default());
+        });
+    }
+
+    #[test]
+    fn test_config_missing_fields_use_defaults() {
+        let dir = tmp_dir();
+        with_test_dir(&dir, || {
+            let path = config_file();
+            ensure_parent(&path);
+            fs::write(&path, br#"{"theme_mode":3}"#).unwrap();
+            let cfg = load_config();
+            assert_eq!(cfg.theme_mode, 3);
+            assert_eq!(cfg.aur_helper, AppConfig::default().aur_helper);
+            assert_eq!(cfg.default_search_by, AppConfig::default().default_search_by);
+            assert_eq!(cfg.search_page_size, AppConfig::default().search_page_size);
         });
     }
 
