@@ -440,11 +440,11 @@ fn main() {
             state.set_tab_opacity(1.0);
             if new_tab == 0 {
                 // Guard: skip if a fetch is already in flight to avoid stacking threads.
-                if !state.get_loading() {
+                if !state.get_last_updated_loading() {
                     trigger_last_updated_fetch(&app, &tx_tab);
                 }
             } else if new_tab == 1 {
-                if !state.get_loading() {
+                if !state.get_rss_loading() {
                     trigger_rss_fetch(&app, &tx_tab);
                 }
             } else if new_tab == 2 {
@@ -808,65 +808,80 @@ fn main() {
                     let state = app.global::<AppState>();
                     match msg {
                         BackgroundMsg::LastUpdatedFetched(res) => {
-                            state.set_loading(false);
+                            state.set_last_updated_loading(false);
 
-                            match res {
-                                Ok(pkgs) => {
-                                    let now = chrono::Utc::now();
-                                    storage::save(&pkgs, now);
-                                    *current_pkgs_event.borrow_mut() = pkgs.clone();
-                                    let filter = state.get_search_filter().to_string();
-                                    apply_filter(&app, &pkgs, &filter);
-                                    state.set_last_fetched_str("just now".into());
-                                    state.set_status_text(
-                                        format!("Fetched {} packages successfully.", pkgs.len())
+                            // Apply the result only on the tab that requested it.
+                            if state.get_active_tab() == 0 {
+                                match res {
+                                    Ok(pkgs) => {
+                                        let now = chrono::Utc::now();
+                                        storage::save(&pkgs, now);
+                                        *current_pkgs_event.borrow_mut() = pkgs.clone();
+                                        let filter = state.get_search_filter().to_string();
+                                        apply_filter(&app, &pkgs, &filter);
+                                        state.set_last_fetched_str("just now".into());
+                                        state.set_status_text(
+                                            format!(
+                                                "Fetched {} packages successfully.",
+                                                pkgs.len()
+                                            )
                                             .into(),
-                                    );
-                                }
-                                Err(err) => {
-                                    state.set_status_text(format!("Fetch failed: {}", err).into());
+                                        );
+                                    }
+                                    Err(err) => {
+                                        state.set_status_text(
+                                            format!("Fetch failed: {}", err).into(),
+                                        );
+                                    }
                                 }
                             }
                         }
                         BackgroundMsg::RssFetched(res) => {
-                            state.set_loading(false);
+                            state.set_rss_loading(false);
 
-                            match res {
-                                Ok(rss_pkgs) => {
-                                    let aur_pkgs: Vec<AurPackage> = rss_pkgs
-                                        .into_iter()
-                                        .map(|r| AurPackage {
-                                            name: r.name,
-                                            version: "new".to_string(),
-                                            votes: 0,
-                                            popularity: 0.0,
-                                            description: r.description,
-                                            maintainer: "".to_string(),
-                                            updated_str: r.pub_date,
-                                            updated_utc: None,
-                                        })
-                                        .collect();
+                            if state.get_active_tab() == 1 {
+                                match res {
+                                    Ok(rss_pkgs) => {
+                                        let aur_pkgs: Vec<AurPackage> = rss_pkgs
+                                            .into_iter()
+                                            .map(|r| AurPackage {
+                                                name: r.name,
+                                                version: "new".to_string(),
+                                                votes: 0,
+                                                popularity: 0.0,
+                                                description: r.description,
+                                                maintainer: "".to_string(),
+                                                updated_str: r.pub_date,
+                                                updated_utc: None,
+                                            })
+                                            .collect();
 
-                                    *current_pkgs_event.borrow_mut() = aur_pkgs.clone();
-                                    let filter = state.get_search_filter().to_string();
-                                    apply_filter(&app, &aur_pkgs, &filter);
-                                    state.set_last_fetched_str("just now".into());
-                                    state.set_status_text(
-                                        format!("Fetched {} RSS submission items.", aur_pkgs.len())
+                                        *current_pkgs_event.borrow_mut() = aur_pkgs.clone();
+                                        let filter = state.get_search_filter().to_string();
+                                        apply_filter(&app, &aur_pkgs, &filter);
+                                        state.set_last_fetched_str("just now".into());
+                                        state.set_status_text(
+                                            format!(
+                                                "Fetched {} RSS submission items.",
+                                                aur_pkgs.len()
+                                            )
                                             .into(),
-                                    );
-                                }
-                                Err(err) => {
-                                    state.set_status_text(
-                                        format!("RSS fetch failed: {}", err).into(),
-                                    );
+                                        );
+                                    }
+                                    Err(err) => {
+                                        state.set_status_text(
+                                            format!("RSS fetch failed: {}", err).into(),
+                                        );
+                                    }
                                 }
                             }
                         }
                         BackgroundMsg::SearchFetched(res) => {
-                            state.set_loading(false);
                             state.set_search_loading(false);
 
+                            if state.get_active_tab() != 2 {
+                                continue;
+                            }
                             match res {
                                 Ok(search_result) => {
                                     let total = search_result.resultcount;
@@ -933,8 +948,6 @@ fn main() {
                             }
                         }
                         BackgroundMsg::DetailFetched(res) => {
-                            state.set_loading(false);
-
                             match res {
                                 Ok(detail) => {
                                     state.set_show_detail(true);
@@ -1052,7 +1065,7 @@ fn main() {
 
 fn trigger_last_updated_fetch(app: &AppWindow, tx: &mpsc::Sender<BackgroundMsg>) {
     let state = app.global::<AppState>();
-    state.set_loading(true);
+    state.set_last_updated_loading(true);
     state.set_status_text("Fetching latest modified packages from aur.archlinux.org…".into());
 
     let tx = tx.clone();
@@ -1064,7 +1077,7 @@ fn trigger_last_updated_fetch(app: &AppWindow, tx: &mpsc::Sender<BackgroundMsg>)
 
 fn trigger_rss_fetch(app: &AppWindow, tx: &mpsc::Sender<BackgroundMsg>) {
     let state = app.global::<AppState>();
-    state.set_loading(true);
+    state.set_rss_loading(true);
     state.set_status_text("Fetching newest RSS submissions from aur.archlinux.org…".into());
 
     let tx = tx.clone();

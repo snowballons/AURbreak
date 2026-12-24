@@ -55,7 +55,11 @@ export global Theme {
 // Global state pushed from Rust
 export global AppState {
     in-out property <[PackageItem]> packages: [];
-    in-out property <bool> loading: false;
+    // Each background task owns one flag so a fetch in one tab can never
+    // block or clear another tab's activity indicator.
+    in-out property <bool> last-updated-loading: false;
+    in-out property <bool> rss-loading: false;
+    out property <bool> loading: last-updated-loading || rss-loading;
     in-out property <string> status-text: "Ready";
     in-out property <int> active-tab: 0; // 0 = Last Updated, 1 = Newest Submissions, 2 = Search
     in-out property <string> last-fetched-str: "";
