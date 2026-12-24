@@ -93,6 +93,44 @@ pub fn save_snapshot(ui: &AppWindow, output_path: &str) -> Result<(), Box<dyn st
     Ok(())
 }
 
+type Job = Box<dyn FnOnce() + Send + 'static>;
+
+/// Small fixed-size worker pool so bursts of requests cannot create many OS threads.
+struct WorkerPool {
+    tx: Mutex<mpsc::Sender<Job>>,
+}
+
+impl WorkerPool {
+    fn new(workers: usize) -> Self {
+        let (tx, rx) = mpsc::channel::<Job>();
+        let rx = Arc::new(Mutex::new(rx));
+        for i in 0..workers {
+            let rx = Arc::clone(&rx);
+            let _ = thread::Builder::new()
+                .name(format!("aurbreak-worker-{i}"))
+                .spawn(move || loop {
+                    let job = match rx.lock() {
+                        Ok(guard) => guard.recv(),
+                        Err(_) => break,
+                    };
+                    match job {
+                        Ok(job) => job(),
+                        Err(_) => break,
+                    }
+                });
+        }
+        Self {
+            tx: Mutex::new(tx),
+        }
+    }
+
+    fn spawn<F: FnOnce() + Send + 'static>(&self, job: F) {
+        if let Ok(tx) = self.tx.lock() {
+            let _ = tx.send(Box::new(job));
+        }
+    }
+}
+
 /// State shared between the UI thread and background worker threads.
 struct Shared {
     ui: slint::Weak<AppWindow>,
@@ -100,6 +138,7 @@ struct Shared {
     search_seq: AtomicU64,
     suggest_seq: AtomicU64,
     detail_seq: AtomicU64,
+    pool: WorkerPool,
 }
 
 type MsgRx = Arc<Mutex<mpsc::Receiver<BackgroundMsg>>>;
@@ -118,13 +157,13 @@ fn spawn_bg<F>(shared: &Arc<Shared>, rx: &MsgRx, tx: &mpsc::Sender<BackgroundMsg
 where
     F: FnOnce() -> BackgroundMsg + Send + 'static,
 {
-    let shared = Arc::clone(shared);
+    let shared_worker = Arc::clone(shared);
     let rx = Arc::clone(rx);
     let tx = tx.clone();
-    thread::spawn(move || {
+    shared.pool.spawn(move || {
         let msg = job();
         let _ = tx.send(msg);
-        let shared2 = Arc::clone(&shared);
+        let shared2 = Arc::clone(&shared_worker);
         let rx2 = Arc::clone(&rx);
         let _ = slint::invoke_from_event_loop(move || drain_messages(&shared2, &rx2));
     });
@@ -628,6 +667,7 @@ fn main() {
         search_seq: AtomicU64::new(0),
         suggest_seq: AtomicU64::new(0),
         detail_seq: AtomicU64::new(0),
+        pool: WorkerPool::new(4),
     });
 
     // Load saved settings & cache stats
