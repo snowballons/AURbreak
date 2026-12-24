@@ -870,10 +870,9 @@ fn main() {
             state.set_search_filter("".into());
             // Start the new tab at the top instead of keeping the old scroll offset.
             state.set_list_scroll_y(0.0);
-            // Trigger fade-in: drop opacity to 0 then immediately restore to 1
+            // Fade in: drop opacity to 0; a Slint timer restores it next frame
             // so the animate declaration plays the transition.
             state.set_tab_opacity(0.0);
-            state.set_tab_opacity(1.0);
             if new_tab == 2 {
                 // Show the last search results again instead of clearing them.
                 let empty = {

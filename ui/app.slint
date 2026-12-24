@@ -2421,6 +2421,14 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
 
+        // One frame after a tab change drops the opacity to 0, restore it to 1
+        // so the opacity animation really plays.
+        Timer {
+            interval: 16ms;
+            running: AppState.tab-opacity < 1.0;
+            triggered => { AppState.tab-opacity = 1.0; }
+        }
+
         key-pressed(ev) => {
             if (ev.text == Key.Escape) {
                 if (AppState.show-settings) {
